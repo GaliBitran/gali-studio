@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="he" dir="rtl">
 <head>
-<meta name="build" content="e35b412">
+<meta name="build" content="14a68fc">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -139,6 +139,7 @@ details.arch details{margin:8px 0;background:#f4f4f4;border-radius:10px;padding:
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .slot{border:1px solid var(--line,#ddd);background:#fff;border-radius:999px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
 .slot.on{background:#16a34a;color:#fff;border-color:#16a34a}
+.own{border:1px solid var(--line);border-radius:8px;padding:3px 6px;font:inherit;font-size:12px;background:var(--card)}
 </style>
 </head>
 <body>
@@ -169,7 +170,7 @@ function renderToast(){ let el = $('#toast'); if(!S.toast){ el && el.remove(); r
 async function load(){
   if (MOCK) {
     const m = await (await fetch('mock.json')).json();
-    Object.assign(S, {clients:m.clients, gantt:m.gantt, tasks:m.tasks, posts:m.posts||[], clips:m.clips||[], batches:m.batches||[], slots:m.slots||{}, me:m.me, beat:new Date().toISOString()});
+    Object.assign(S, {clients:m.clients, gantt:m.gantt, tasks:m.tasks, posts:m.posts||[], clips:m.clips||[], batches:m.batches||[], slots:m.slots||{}, members:m.members||[], me:m.me, beat:new Date().toISOString()});
     return;
   }
   const all = async (q) => { let out=[], from=0; for(;;){ const {data, error} = await q().range(from, from+999); if(error) throw error; out = out.concat(data); if(data.length<1000) return out; from+=1000; } };
@@ -455,6 +456,13 @@ async function doApprove(x, on, schedule){
   if (!MOCK){ x.review_state = on?'approved':'pending'; x.approved = on; x.review_by = S.me.email; }
   const n = on ? nextClip(x.pid) : null; S.sel = n ? {kind:'c', id:n.pid} : (on ? null : S.sel); render();
 }
+document.addEventListener('change', async e => {
+  if (e.target.id==='mine'){ S.mine = e.target.checked; return render(); }
+  const o = e.target.dataset?.own; if (!o) return;
+  const b = (S.batches||[]).find(x=>x.id===o), em = e.target.value, m = (S.members||[]).find(v=>v.email===em);
+  await send('clip_review', b.client, b.id, {batch:'assign', email: em}, em ? 'שיוך '+b.name+' ל-'+(m?.name||em) : 'הסרת שיוך: '+b.name);
+  if (!MOCK){ b.assignee = em||null; b.assignee_name = em ? (m?.name||em.split('@')[0]) : null; } render();
+});
 document.addEventListener('change', e => { if (e.target.id==='sch-when' || e.target.classList?.contains('sch-net')){ schKeep(); render(); } });
 const bOf = pid => { let hit = null; for (const b of (S.batches||[])) if (b.items.some(i=>i.pid===pid) && (!hit || (b.status==='open' && hit.status!=='open'))) hit = b; return hit; };
 const bItem = pid => { const b = bOf(pid); return b ? b.items.find(i=>i.pid===pid) : null; };
@@ -475,7 +483,9 @@ function batchBox(b, xs, open){
   const why = b.close_reason==='all_approved' ? 'נסגר לבד - הכול אושר' : b.closed_by ? 'נסגר ע"י '+esc(String(b.closed_by).split('@')[0]) : 'נסגר';
   const headr = `<b>${esc(b.name)}</b><small>נפתח ${dmy(b.created)}${open?'':' · '+why+' '+dmy(b.closed_at)}</small>
     <span class="prog" title="${ok} מתוך ${b.items.length}"><i style="width:${b.items.length?Math.round(100*ok/b.items.length):0}%"></i></span>
-    <small>${ok} מתוך ${b.items.length} אושרו</small>${b.purged?'<small>· התצוגות נמחקו מהאתר, הקבצים במק</small>':''}`;
+    <small>${ok} מתוך ${b.items.length} אושרו</small>${b.purged?'<small>· התצוגות נמחקו מהאתר, הקבצים במק</small>':''}
+    ${S.me?.role==='admin' && open ? `<select class="own" data-own="${esc(b.id)}" title="אחראית על הפרויקט"><option value="">👤 בלי אחראית</option>${(S.members||[]).filter(m=>!m.clients||m.clients.includes(b.client)).map(m=>`<option value="${esc(m.email)}" ${m.email===b.assignee?'selected':''}>👤 ${esc(m.name||m.email.split('@')[0])}</option>`).join('')}</select>`
+      : b.assignee ? `<small class="tag">👤 ${esc(b.assignee_name||b.assignee.split('@')[0])}</small>` : ''}`;
   if (open) return `<div class="bat"><div class="bh">${headr}<span style="flex:1"></span>${ed?`<button class="btn" data-bclose="${esc(b.id)}">סגירת מקבץ (לארכיון)</button>`:''}</div>
     ${clipGroups(ys) || '<div class="hint">הסרטונים של המקבץ עולים לאתר. הם יופיעו כאן תוך כמה דקות.</div>'}</div>`;
   return `<details data-arch="${esc(b.id)}" ${S.arch.has(b.id)?'open':''}><summary><span class="bh" style="display:inline-flex">${headr}</span></summary>
@@ -485,12 +495,15 @@ function batchBox(b, xs, open){
 function clipsView(){
   const q = (S.cq||'').trim();
   const match = x => !q || (x.name+' '+x.collection).includes(q);
-  const xs = S.clips.filter(x=>shown(x.client) && match(x));
+  const myB = (S.batches||[]).filter(b=>b.assignee===S.me?.email);
+  if (S.mine==null) S.mine = S.me?.role!=='admin' && myB.length>0;
+  const mineOk = x => !S.mine || bOf(x.pid)?.assignee===S.me?.email;
+  const xs = S.clips.filter(x=>shown(x.client) && match(x) && mineOk(x));
   const live = xs.filter(x=>bOf(x.pid)?.status!=='closed');
   const nOk = live.filter(x=>RV(x)==='approved').length;
-  const cs = S.clients.filter(c=>shown(c.id) && (xs.some(x=>x.client===c.id) || (!q && (S.batches||[]).some(b=>b.client===c.id))));
+  const cs = S.clients.filter(c=>shown(c.id) && (xs.some(x=>x.client===c.id) || (!q && (S.batches||[]).some(b=>b.client===c.id && (!S.mine || b.assignee===S.me?.email)))));
   const body = cs.map(c=>{
-    const bs = (S.batches||[]).filter(b=>b.client===c.id && (!q || xs.some(x=>bOf(x.pid)?.id===b.id)));
+    const bs = (S.batches||[]).filter(b=>b.client===c.id && (!S.mine || b.assignee===S.me?.email) && (!q || xs.some(x=>bOf(x.pid)?.id===b.id)));
     const op = bs.filter(b=>b.status==='open'), cz = bs.filter(b=>b.status!=='open');
     const loose = xs.filter(x=>x.client===c.id && !bOf(x.pid));
     return `<h2 class="bcl"><span style="color:${c.color}">●</span>${esc(c.name_he)}</h2>
@@ -500,6 +513,7 @@ function clipsView(){
       ${cz.length?`<details class="arch" data-arch="a:${c.id}" ${q||S.arch.has('a:'+c.id)?'open':''}><summary>ארכיון - ${cz.length} מקבצים סגורים</summary>${cz.map(b=>batchBox(b, xs, false)).join('')}</details>`:''}`;
   }).join('');
   return `${filters()}<div class="bar"><input id="cq" placeholder="חיפוש סרטון או מקבץ..." value="${esc(q)}" style="border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:220px">
+    ${myB.length||S.me?.role==='admin'?`<label style="color:var(--ink)"><input type="checkbox" id="mine" ${S.mine?'checked':''} style="width:auto"> רק הפרויקטים שלי (${myB.filter(b=>b.status==='open').length})</label>`:''}
     <span class="prog" title="${nOk} מתוך ${live.length}"><i style="width:${live.length?Math.round(100*nOk/live.length):0}%"></i></span>
     <span style="color:var(--mute)">${nOk} מתוך ${live.length} במקבצים הפתוחים אושרו · לחיצה על סרטון: צפייה, אישור, תיקון</span></div>
   ${body || '<div class="empty-note">אין סרטונים</div>'}`;
@@ -560,11 +574,12 @@ document.addEventListener('click', async e => {
     return render(); }
   if (S.sel?.kind!=='c') {
     if (t.closest('[data-addm]')){ S.sel = {kind:'addm'}; return render(); }
+    const em = t.closest('[data-editm]'); if (em){ S.sel = {kind:'addm', email: em.dataset.editm}; return render(); }
     const rm = t.closest('[data-rmm]'); if (rm){ if(!confirm('להסיר את '+rm.dataset.rmm+' מהצוות? היא לא תוכל להיכנס יותר.')) return; await send('member_remove', null, rm.dataset.rmm, {email: rm.dataset.rmm}, 'הסרה מהצוות'); return; }
     if (t.id==='m-add'){ const p = {email:$('#m-email').value.trim().toLowerCase(), name:$('#m-name').value.trim(), role:$('#m-role').value,
         clients:[...document.querySelectorAll('.m-cl:checked')].map(i=>i.value)};
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email)) return toast('כתובת מייל לא תקינה');
-      await send('member_add', null, p.email, p, 'הוספה לצוות'); S.sel = null; return render(); }
+      await send('member_add', null, p.email, p, S.sel?.email?'עדכון '+p.email:'הוספה לצוות'); S.sel = null; return render(); }
     return;
   }
   const v = $('#cv');
@@ -623,16 +638,20 @@ function teamView(){
     <span style="color:var(--mute)">כניסה עם חשבון גוגל. רק מי שמופיעה כאן יכולה להיכנס.</span></div>
   <div class="team">${(S.members||[]).map(m=>`<div class="tr"><b>${esc(m.name||'')} <small style="font-weight:400;color:var(--mute)">${esc(m.email)}</small></b>
     <span>${RL[m.role]||m.role} · ${m.clients?m.clients.map(c=>cl(c).name_he).join(', '):'כל הלקוחות'} · ${m.last_seen?'נכנסה לאחרונה '+new Date(m.last_seen).toLocaleString('he-IL',{dateStyle:'short',timeStyle:'short'}):'עוד לא נכנסה'}</span>
-    ${m.role!=='admin'?`<button class="btn danger" data-rmm="${esc(m.email)}">הסרה</button>`:''}</div>`).join('')}</div>`;
+    <span>${(()=>{ const ob = (S.batches||[]).filter(b=>b.assignee===m.email && b.status==='open'); return ob.length ? 'פרויקטים פתוחים: '+ob.map(b=>esc(cl(b.client).name_he+' - '+b.name)).join(' · ') : 'אין פרויקטים משויכים'; })()}</span>
+    <span><button class="btn" data-editm="${esc(m.email)}">עריכה</button>${m.role!=='admin'?` <button class="btn danger" data-rmm="${esc(m.email)}">הסרה</button>`:''}</span></div>`).join('')}</div>`;
 }
 function addMember(){
-  return `<h2>הוספת עובדת</h2><div class="meta">היא נכנסת לאתר עם חשבון הגוגל של המייל הזה</div>
-  <div class="f"><label>מייל (חשבון גוגל)</label><input id="m-email" type="email" dir="ltr" placeholder="name@gmail.com"></div>
-  <div class="f"><label>שם</label><input id="m-name"></div>
-  <div class="f"><label>תפקיד</label><select id="m-role"><option value="manager">מנהלת גאנט - תזמון, הזזה, פרסום, תיקונים, משימות</option><option value="viewer">צפייה בלבד</option></select></div>
-  <div class="f"><label>לקוחות (בלי סימון = כולם)</label>${S.clients.map(c=>`<label style="display:inline-block;margin-inline-end:10px;color:var(--ink)"><input type="checkbox" class="m-cl" value="${c.id}" style="width:auto"> ${esc(c.name_he)}</label>`).join('')}</div>
-  <div class="acts"><button class="btn pri" id="m-add">הוספה</button><button class="btn" data-close="1">ביטול</button></div>
-  <div class="hint">אחרי ההוספה (עד 2 דקות) שלחי לה את הקישור studio.gali-management.com. בכניסה הראשונה היא תראה את המדריך.</div>`;
+  const m = S.sel?.email ? (S.members||[]).find(v=>v.email===S.sel.email) : null, adm = m?.role==='admin';
+  const ob = m ? (S.batches||[]).filter(b=>b.assignee===m.email && b.status==='open') : [];
+  return `<h2>${m?'עריכת '+esc(m.name||m.email):'הוספת עובדת'}</h2><div class="meta">${m?esc(m.email):'היא נכנסת לאתר עם חשבון הגוגל של המייל הזה'}</div>
+  ${m?`<input id="m-email" type="hidden" value="${esc(m.email)}">`:`<div class="f"><label>מייל (חשבון גוגל)</label><input id="m-email" type="email" dir="ltr" placeholder="name@gmail.com"></div>`}
+  <div class="f"><label>שם</label><input id="m-name" value="${esc(m?.name||'')}"></div>
+  ${adm?'<div class="hint">מנהלת ראשית: כל הלקוחות וכל ההרשאות.</div><input id="m-role" type="hidden" value="admin">':`<div class="f"><label>תפקיד</label><select id="m-role"><option value="manager" ${m?.role==='manager'?'selected':''}>מנהלת גאנט - תזמון, הזזה, פרסום, תיקונים, משימות</option><option value="viewer" ${m?.role==='viewer'?'selected':''}>צפייה בלבד</option></select></div>
+  <div class="f"><label>לקוחות (בלי סימון = כולם)</label>${S.clients.map(c=>`<label style="display:inline-block;margin-inline-end:10px;color:var(--ink)"><input type="checkbox" class="m-cl" value="${c.id}" ${m?.clients?.includes(c.id)?'checked':''} style="width:auto"> ${esc(c.name_he)}</label>`).join('')}</div>`}
+  ${m?`<div class="f"><label>פרויקטים משויכים (משייכים בראש כל מקבץ בלשונית "סרטונים לאישור")</label>${ob.length?ob.map(b=>`<div>${esc(cl(b.client).name_he)} - ${esc(b.name)} <small style="color:var(--mute)">${b.items.length} סרטונים</small></div>`).join(''):'<div class="hint">אין</div>'}</div>`:''}
+  <div class="acts"><button class="btn pri" id="m-add">${m?'שמירה':'הוספה'}</button><button class="btn" data-close="1">ביטול</button></div>
+  ${m?'':'<div class="hint">אחרי ההוספה (עד 2 דקות) שלחי לה את הקישור studio.gali-management.com. בכניסה הראשונה היא תראה את המדריך. אם סימנת לה לקוח אחד, מקבצים חדשים של הלקוח הזה ישויכו אליה לבד.</div>'}`;
 }
 function guideView(){
   return `<div class="guide">
