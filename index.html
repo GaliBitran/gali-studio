@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="he" dir="rtl">
 <head>
-<meta name="build" content="03909b3">
+<meta name="build" content="e35b412">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -134,6 +134,11 @@ details.arch{margin:14px 0;border-top:1px dashed var(--line);padding-top:8px}det
 details.arch details{margin:8px 0;background:#f4f4f4;border-radius:10px;padding:8px 10px}details.arch details>summary{cursor:pointer}
 .tag.ok{background:#c8e6c9}.tag.fix{background:#ffe0b2}.team .tr span{color:var(--mute);font-size:12px;flex:1}
 @media (max-width:800px){.fx{grid-template-columns:1fr}}
+.sch{border:1px solid #86efac;background:#f0fdf4;border-radius:10px;padding:10px 12px;margin:8px 0 12px}
+.sch>b{display:block;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.slot{border:1px solid var(--line,#ddd);background:#fff;border-radius:999px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
+.slot.on{background:#16a34a;color:#fff;border-color:#16a34a}
 </style>
 </head>
 <body>
@@ -164,7 +169,7 @@ function renderToast(){ let el = $('#toast'); if(!S.toast){ el && el.remove(); r
 async function load(){
   if (MOCK) {
     const m = await (await fetch('mock.json')).json();
-    Object.assign(S, {clients:m.clients, gantt:m.gantt, tasks:m.tasks, posts:m.posts||[], clips:m.clips||[], batches:m.batches||[], me:m.me, beat:new Date().toISOString()});
+    Object.assign(S, {clients:m.clients, gantt:m.gantt, tasks:m.tasks, posts:m.posts||[], clips:m.clips||[], batches:m.batches||[], slots:m.slots||{}, me:m.me, beat:new Date().toISOString()});
     return;
   }
   const all = async (q) => { let out=[], from=0; for(;;){ const {data, error} = await q().range(from, from+999); if(error) throw error; out = out.concat(data); if(data.length<1000) return out; from+=1000; } };
@@ -179,14 +184,14 @@ async function load(){
   try { S.clips = await all(()=>sb.from('clips').select('*').order('name')); } catch(e) { S.clips = []; }
   try { const {data} = await sb.from('notifications').select('*').order('created_at',{ascending:false}).limit(60); S.notifs = data||[]; } catch(e) { S.notifs = []; }
   if (S.me?.role==='admin'){ const {data} = await sb.from('members').select('*').order('created_at'); S.members = data||[]; }
-  S.clients = c; S.gantt = g; S.tasks = t; S.notes = Object.fromEntries(n.map(x=>[x.gantt_id, x])); S.beat = s.data?.heartbeat_at; S.batches = s.data?.info?.batches || [];
+  S.clients = c; S.gantt = g; S.tasks = t; S.notes = Object.fromEntries(n.map(x=>[x.gantt_id, x])); S.beat = s.data?.heartbeat_at; S.batches = s.data?.info?.batches || []; S.slots = s.data?.info?.slots || {};
 }
 async function send(type, client, target, payload, label){
   if (MOCK) { toast('מצב בדיקה: ' + label + ' (לא נשלח)'); return; }
   const {data, error} = await sb.from('actions').insert({type, client, target, payload}).select('id').single();
   if (error) { toast('לא נשמר: ' + error.message); return; }
   S.pending[data.id] = label; render(); toast(type==='post_create'?'נשלח. המק מעלה את הסרטון ומתזמן (עד כ-10 דקות)':type==='clip_review'?label+' (נרשם תוך כ-2 דקות)':'נשלח. המק יעדכן תוך כ-2 דקות');
-  watch(data.id, type==='post_create'?240:40);
+  watch(data.id, (type==='post_create'||payload?.schedule)?240:40);
 }
 async function watch(id, n=40){
   for (let i=0;i<n;i++){
@@ -418,6 +423,39 @@ const clipOrder = (a,b) => (parseInt(a.name)||999)-(parseInt(b.name)||999) || a.
 // batches (מקבצים, 23.12): settings.info.batches = [{id, client, name, created, status, closed_at, close_reason, purged, items:[{pid, kind, name, src}]}]
 S.arch = new Set();
 document.addEventListener('toggle', e => { const k = e.target.dataset?.arch; if (k) e.target.open ? S.arch.add(k) : S.arch.delete(k); }, true);
+// approve + schedule (23.12): free slots per client come from the Mac (settings.info.slots: Shabbat, 3h gap, one a day)
+S.usedSlots = new Set();
+const freeSlots = c => { const sl = (S.slots?.[c]||[]).filter(w=>!S.usedSlots.has(c+'|'+w)); return sl.length ? sl : [iso(addD(new Date(),1))+' 17:30']; };
+const slotLabel = w => { const d = new Date(w.replace(' ','T')); return d.toLocaleDateString('he-IL',{weekday:'short', day:'numeric', month:'numeric'})+' '+w.slice(11,16); };
+function schPanel(x, s){
+  const sc = s.sch, conf = npConflicts(x.client, sc.when), sl = freeSlots(x.client).slice(0,6);
+  return `<div class="sch"><b>✓ אישור ותזמון</b>
+  <div class="f"><label>מתי (שעות פנויות לפי הגאנט והכללים)</label><div class="chips">${sl.map(w=>`<button class="slot ${w===sc.when?'on':''}" data-slot="${w}">${slotLabel(w)}</button>`).join('')}</div>
+    <input type="datetime-local" id="sch-when" value="${sc.when.replace(' ','T')}"></div>
+  <div class="f"><label>טקסט הפוסט</label><textarea id="sch-text" rows="5" placeholder="הטקסט שיעלה עם הסרטון">${esc(sc.text)}</textarea></div>
+  <div class="f"><label>כותרת (ליוטיוב)</label><input id="sch-title" value="${esc(sc.title)}"></div>
+  <div class="f"><label>רשתות</label>${(x.nets||[]).map(n=>`<label style="display:inline-block;margin-inline-end:10px;color:var(--ink)"><input type="checkbox" class="sch-net" value="${n}" ${sc.nets.includes(n)?'checked':''} style="width:auto"> ${NETL[n]||n}</label>`).join('')}</div>
+  ${conf.length?`<div class="hint" style="color:#b91c1c">שימי לב: ${conf.map(esc).join(' · ')}
+    <label style="display:block;color:var(--ink)"><input type="checkbox" id="sch-force" style="width:auto"> אני יודעת, לתזמן בכל זאת</label></div>`:''}
+  <div class="acts"><button class="btn ok" id="sch-go">✓ אשר ותזמן</button><button class="btn" id="sch-only">רק לאשר</button><button class="btn" id="sch-x">ביטול</button></div>
+  <div class="hint">המק מעלה את הסרטון ומתזמן במערכת של הלקוח (כמה דקות). ההודעה על הצלחה או כישלון תופיע כאן.</div></div>`;
+}
+function schKeep(){
+  const s = S.sel; if (s?.kind!=='c' || !s.sch) return;
+  const w = $('#sch-when')?.value; if (w) s.sch.when = w.replace('T',' ').slice(0,16);
+  if ($('#sch-text')) s.sch.text = $('#sch-text').value;
+  if ($('#sch-title')) s.sch.title = $('#sch-title').value;
+  if ($('#sch-text')) s.sch.nets = [...document.querySelectorAll('.sch-net:checked')].map(i=>i.value);
+}
+async function doApprove(x, on, schedule){
+  capKeep(); if (on && (Object.keys(S.sel.caps).length || S.sel.cuts.length || (S.sel.note||'').trim()) && !confirm('יש תיקונים שלא נשלחו. לאשר בלי לשלוח אותם?')) return;
+  await send('clip_review', x.client, x.pid, schedule ? {state:'approved', schedule} : {state: on?'approved':'pending'},
+    (schedule?'✓ אושר ותוזמן ל-'+schedule.when+': ':on?'✓ אושר: ':'בוטל אישור: ')+x.name);
+  if (schedule) S.usedSlots.add(x.client+'|'+schedule.when);
+  if (!MOCK){ x.review_state = on?'approved':'pending'; x.approved = on; x.review_by = S.me.email; }
+  const n = on ? nextClip(x.pid) : null; S.sel = n ? {kind:'c', id:n.pid} : (on ? null : S.sel); render();
+}
+document.addEventListener('change', e => { if (e.target.id==='sch-when' || e.target.classList?.contains('sch-net')){ schKeep(); render(); } });
 const bOf = pid => { let hit = null; for (const b of (S.batches||[])) if (b.items.some(i=>i.pid===pid) && (!hit || (b.status==='open' && hit.status!=='open'))) hit = b; return hit; };
 const bItem = pid => { const b = bOf(pid); return b ? b.items.find(i=>i.pid===pid) : null; };
 const dmy = t => t ? t.slice(8,10)+'.'+t.slice(5,7)+'.'+t.slice(0,4) : '';
@@ -486,7 +524,7 @@ function clipDrawer(s){
   ${ed?`<div class="rv">${RV(x)==='approved'
       ? `<span class="tag ok">✓ מאושר${x.review_by?' ע"י '+esc(x.review_by.split('@')[0]):''}</span><button class="btn" id="c-unapprove">ביטול אישור</button>`
       : `<button class="btn ok" id="c-approve" ${busy?'disabled':''}>✓ מאושר</button><button class="btn no" id="c-reject">✗ לא מאושר - לתיקון</button>`}
-    <span class="sp" style="flex:1"></span><button class="btn" id="c-next">הבא ←</button></div>`:''}
+    <span class="sp" style="flex:1"></span><button class="btn" id="c-next">הבא ←</button></div>${s.sch?schPanel(x, s):''}`:''}
   <div class="fx"><div>
     ${x.preview_url?`<video id="cv" src="${esc(x.preview_url)}" controls playsinline preload="metadata"></video>`:(bb?.purged?'<div class="hint">התצוגה נמחקה מהאתר (30 יום אחרי סגירת המקבץ). הקובץ האמיתי נשאר במק / OneDrive.</div>':'<div class="hint">התצוגה של הסרטון עוד בהכנה במק. היא תופיע כאן לבד.</div>')}
     ${ed?`<div class="f"><label>חיתוך (מוחק את הקטע מהסרטון)</label>
@@ -537,10 +575,23 @@ document.addEventListener('click', async e => {
   if (t.dataset.uncut!=null){ capKeep(); S.sel.cuts.splice(+t.dataset.uncut,1); return render(); }
   if (t.id==='c-next'){ const n = nextClip(S.sel.id); if(!n) return toast('אין עוד סרטונים שממתינים'); S.sel = {kind:'c', id:n.pid}; return render(); }
   if (t.id==='c-approve' || t.id==='c-unapprove'){ const x = S.clips.find(v=>v.pid===S.sel.id), on = t.id==='c-approve';
-    capKeep(); if (on && (Object.keys(S.sel.caps).length || S.sel.cuts.length || (S.sel.note||'').trim()) && !confirm('יש תיקונים שלא נשלחו. לאשר בלי לשלוח אותם?')) return;
-    await send('clip_review', x.client, x.pid, {state: on?'approved':'pending'}, (on?'✓ אושר: ':'בוטל אישור: ')+x.name);
-    if (!MOCK){ x.review_state = on?'approved':'pending'; x.approved = on; x.review_by = S.me.email; }
-    const n = on ? nextClip(x.pid) : null; S.sel = n ? {kind:'c', id:n.pid} : (on ? null : S.sel); return render(); }
+    // editor reel, networks connected, not yet scheduled -> approve + schedule panel; otherwise approve only
+    if (on && bItem(x.pid)?.kind!=='file' && (x.nets||[]).length && !x.hint && !(x.sent||[]).length){ capKeep();
+      S.sel.sch = {when: freeSlots(x.client)[0], text: x.text||'', title: x.title||'', nets: [...x.nets]}; render();
+      $('.sch')?.scrollIntoView({block:'nearest'}); return; }
+    return doApprove(x, on); }
+  if (t.dataset.slot){ schKeep(); S.sel.sch.when = t.dataset.slot; return render(); }
+  if (t.id==='sch-x'){ delete S.sel.sch; return render(); }
+  if (t.id==='sch-only'){ const x = S.clips.find(v=>v.pid===S.sel.id); return doApprove(x, true); }
+  if (t.id==='sch-go'){ schKeep(); const x = S.clips.find(v=>v.pid===S.sel.id), sc = S.sel.sch;
+    if (!sc.text.trim()) { $('#sch-text')?.focus(); return toast('חסר טקסט לפוסט'); }
+    if (!sc.nets.length) return toast('לא נבחרו רשתות');
+    const nowS = iso(new Date())+' '+pad(new Date().getHours())+':'+pad(new Date().getMinutes());
+    if (sc.when < nowS) return toast('הזמן שנבחר כבר עבר');
+    const force = !!$('#sch-force')?.checked;
+    if (npConflicts(x.client, sc.when).length && !force) return toast('יש התנגשות עם הכללים. סמני "אני יודעת" כדי להמשיך');
+    if (!confirm('לאשר ולתזמן את '+x.name+' של '+cl(x.client).name_he+' ל-'+slotLabel(sc.when)+' ב-'+sc.nets.map(n=>NETL[n]||n).join(', ')+'?')) return;
+    return doApprove(x, true, {networks: sc.nets, when: sc.when, text: sc.text.trim(), title: (sc.title||'').trim(), force}); }
   if (t.id==='c-reject'){ capKeep(); const s = S.sel;
     if (!Object.keys(s.caps).length && !s.cuts.length && !(s.note||'').trim()){ const nt = $('#c-note'); nt?.focus(); nt?.scrollIntoView({block:'center'}); return toast('כתבי בהערה מה לתקן (או תקני כתוביות / סמני חיתוך), ואז "שליחת תיקונים"'); }
     $('#c-send')?.click(); return; }
