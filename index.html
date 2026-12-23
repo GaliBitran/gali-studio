@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="he" dir="rtl">
 <head>
-<meta name="build" content="fcd00b8">
+<meta name="build" content="cdf0a3f">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -126,6 +126,12 @@ table.g{border-collapse:separate;border-spacing:0;min-width:100%}
 .rv{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#faf8f3;border-radius:10px;padding:10px;margin-bottom:12px}
 .btn.ok{background:#2e7d32;color:#fff;border-color:#2e7d32}.btn.no{background:#fff;color:#b71c1c;border-color:#e57373}
 .prog{height:8px;background:#eee;border-radius:99px;overflow:hidden;min-width:160px;flex:0 0 160px}.prog i{display:block;height:100%;background:#2e7d32}
+.bcl{margin:22px 0 4px;font-size:17px;display:flex;align-items:center;gap:8px}
+.bat{background:#faf8f3;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0}
+.bh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}.bh b{font-size:15px}.bh small{color:var(--mute)}
+.bat h4{margin:10px 0 6px;font-size:13px;color:var(--mute);font-weight:500}
+details.arch{margin:14px 0;border-top:1px dashed var(--line);padding-top:8px}details.arch>summary{cursor:pointer;color:var(--mute);font-size:14px}
+details.arch details{margin:8px 0;background:#f4f4f4;border-radius:10px;padding:8px 10px}details.arch details>summary{cursor:pointer}
 .tag.ok{background:#c8e6c9}.tag.fix{background:#ffe0b2}.team .tr span{color:var(--mute);font-size:12px;flex:1}
 @media (max-width:800px){.fx{grid-template-columns:1fr}}
 </style>
@@ -158,7 +164,7 @@ function renderToast(){ let el = $('#toast'); if(!S.toast){ el && el.remove(); r
 async function load(){
   if (MOCK) {
     const m = await (await fetch('mock.json')).json();
-    Object.assign(S, {clients:m.clients, gantt:m.gantt, tasks:m.tasks, posts:m.posts||[], clips:m.clips||[], me:m.me, beat:new Date().toISOString()});
+    Object.assign(S, {clients:m.clients, gantt:m.gantt, tasks:m.tasks, posts:m.posts||[], clips:m.clips||[], batches:m.batches||[], me:m.me, beat:new Date().toISOString()});
     return;
   }
   const all = async (q) => { let out=[], from=0; for(;;){ const {data, error} = await q().range(from, from+999); if(error) throw error; out = out.concat(data); if(data.length<1000) return out; from+=1000; } };
@@ -167,13 +173,13 @@ async function load(){
     all(()=>sb.from('gantt').select('*').order('when_at')),
     all(()=>sb.from('tasks').select('*').order('id')),
     all(()=>sb.from('gantt_notes').select('*')),
-    sb.from('settings').select('heartbeat_at').maybeSingle(),
+    sb.from('settings').select('heartbeat_at,info').maybeSingle(),
     all(()=>sb.from('posts').select('*').order('when_at'))]);
   S.posts = ps;
   try { S.clips = await all(()=>sb.from('clips').select('*').order('name')); } catch(e) { S.clips = []; }
   try { const {data} = await sb.from('notifications').select('*').order('created_at',{ascending:false}).limit(60); S.notifs = data||[]; } catch(e) { S.notifs = []; }
   if (S.me?.role==='admin'){ const {data} = await sb.from('members').select('*').order('created_at'); S.members = data||[]; }
-  S.clients = c; S.gantt = g; S.tasks = t; S.notes = Object.fromEntries(n.map(x=>[x.gantt_id, x])); S.beat = s.data?.heartbeat_at;
+  S.clients = c; S.gantt = g; S.tasks = t; S.notes = Object.fromEntries(n.map(x=>[x.gantt_id, x])); S.beat = s.data?.heartbeat_at; S.batches = s.data?.info?.batches || [];
 }
 async function send(type, client, target, payload, label){
   if (MOCK) { toast('מצב בדיקה: ' + label + ' (לא נשלח)'); return; }
@@ -409,23 +415,60 @@ const fmt = t => { t = Math.max(0, +t||0); return Math.floor(t/60)+':'+pad(Math.
 const RV = s => s.approved || s.review_state==='approved' ? 'approved' : ['queued','running'].includes(s.fix_state) ? 'fixing' : s.review_state==='returned' ? 'returned' : s.review_state==='needs_fix' ? 'needs_fix' : 'pending';
 const RVL = {returned:['חזרו מתיקון - לבדיקה','ret'], pending:['ממתינים לאישור',''], fixing:['בתיקון עכשיו','run'], needs_fix:['ממתינים לתיקון','fix'], approved:['מאושרים','ok']};
 const clipOrder = (a,b) => (parseInt(a.name)||999)-(parseInt(b.name)||999) || a.name.localeCompare(b.name);
-function clipsView(){
-  const q = (S.cq||'').trim();
-  const xs = S.clips.filter(x=>shown(x.client) && (!q || (x.name+' '+x.collection).includes(q))).sort(clipOrder);
-  const nOk = xs.filter(x=>RV(x)==='approved').length;
-  const card = x => { const f = FXS[x.fix_state], r = RV(x); return `<div class="cc" data-c="${esc(x.pid)}" style="border-inline-start-color:${cl(x.client).color}"><b>${esc(x.name)}</b>
-    <small>${esc(cl(x.client).name_he)} · ${Math.round(x.duration||0)} שנ׳${x.preview_url?'':' · תצוגה בהכנה'}</small>
+// batches (מקבצים, 23.12): settings.info.batches = [{id, client, name, created, status, closed_at, close_reason, purged, items:[{pid, kind, name, src}]}]
+S.arch = new Set();
+document.addEventListener('toggle', e => { const k = e.target.dataset?.arch; if (k) e.target.open ? S.arch.add(k) : S.arch.delete(k); }, true);
+const bOf = pid => { let hit = null; for (const b of (S.batches||[])) if (b.items.some(i=>i.pid===pid) && (!hit || (b.status==='open' && hit.status!=='open'))) hit = b; return hit; };
+const bItem = pid => { const b = bOf(pid); return b ? b.items.find(i=>i.pid===pid) : null; };
+const dmy = t => t ? t.slice(8,10)+'.'+t.slice(5,7)+'.'+t.slice(0,4) : '';
+const ORD = ['returned','pending','fixing','needs_fix','approved'];
+function clipCard(x){ const f = FXS[x.fix_state], r = RV(x), b = bOf(x.pid); return `<div class="cc" data-c="${esc(x.pid)}" style="border-inline-start-color:${cl(x.client).color}"><b>${esc(x.name)}</b>
+    <small>${Math.round(x.duration||0)} שנ׳${x.preview_url?'':(b&&b.purged?' · התצוגה נמחקה (המקור במק)':' · תצוגה בהכנה')}</small>
     ${r==='approved'?'<span class="tag ok">✓ מאושר</span>':''}${r==='returned'?`<span class="tag ret">חזר אחרי תיקונים${x.fix_round>1?' ('+x.fix_round+')':''}</span>`:''}
     ${r==='fixing'&&f?`<span class="tag run">${esc(x.fix_msg||f[0])}</span>`:''}${r==='needs_fix'?'<span class="tag fix">נשלח לתיקון</span>':''}${x.fix_state==='failed'?'<span class="tag bad">התיקון נכשל</span>':''}
-    ${x.hint||(x.sent||[]).length?'<span class="tag done">כבר בפרסומים</span>':''}</div>`; };
-  return `${filters()}<div class="bar"><input id="cq" placeholder="חיפוש סרטון..." value="${esc(q)}" style="border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:220px">
-    <span class="prog" title="${nOk} מתוך ${xs.length}"><i style="width:${xs.length?Math.round(100*nOk/xs.length):0}%"></i></span>
-    <span style="color:var(--mute)">${nOk} מתוך ${xs.length} אושרו · לחיצה על סרטון: צפייה, אישור, תיקון כתוביות וחיתוך</span></div>
-  ${['returned','pending','fixing','needs_fix','approved'].map(k=>{const ys = xs.filter(x=>RV(x)===k); if(!ys.length) return '';
-    return `<h3 class="pday">${RVL[k][0]} (${ys.length})</h3><div class="cgrid">${ys.map(card).join('')}</div>`}).join('') || '<div class="empty-note">אין סרטונים</div>'}`;
+    ${x.hint||(x.sent||[]).length?'<span class="tag done">כבר בפרסומים</span>':''}</div>`; }
+function clipGroups(ys){
+  const ks = ORD.filter(k=>ys.some(x=>RV(x)===k));
+  return ks.map(k=>{ const zs = ys.filter(x=>RV(x)===k).sort(clipOrder);
+    return `${ks.length>1?`<h4>${RVL[k][0]} (${zs.length})</h4>`:''}<div class="cgrid">${zs.map(clipCard).join('')}</div>`; }).join('');
+}
+function batchBox(b, xs, open){
+  const ys = xs.filter(x=>bOf(x.pid)?.id===b.id), ok = ys.filter(x=>RV(x)==='approved').length, ed = canEdit();
+  const why = b.close_reason==='all_approved' ? 'נסגר לבד - הכול אושר' : b.closed_by ? 'נסגר ע"י '+esc(String(b.closed_by).split('@')[0]) : 'נסגר';
+  const headr = `<b>${esc(b.name)}</b><small>נפתח ${dmy(b.created)}${open?'':' · '+why+' '+dmy(b.closed_at)}</small>
+    <span class="prog" title="${ok} מתוך ${b.items.length}"><i style="width:${b.items.length?Math.round(100*ok/b.items.length):0}%"></i></span>
+    <small>${ok} מתוך ${b.items.length} אושרו</small>${b.purged?'<small>· התצוגות נמחקו מהאתר, הקבצים במק</small>':''}`;
+  if (open) return `<div class="bat"><div class="bh">${headr}<span style="flex:1"></span>${ed?`<button class="btn" data-bclose="${esc(b.id)}">סגירת מקבץ (לארכיון)</button>`:''}</div>
+    ${clipGroups(ys) || '<div class="hint">הסרטונים של המקבץ עולים לאתר. הם יופיעו כאן תוך כמה דקות.</div>'}</div>`;
+  return `<details data-arch="${esc(b.id)}" ${S.arch.has(b.id)?'open':''}><summary><span class="bh" style="display:inline-flex">${headr}</span></summary>
+    ${ed?`<div style="margin:6px 0"><button class="btn" data-bopen="${esc(b.id)}">פתיחה מחדש</button></div>`:''}
+    ${clipGroups(ys) || '<div class="hint">אין פרטים</div>'}</details>`;
+}
+function clipsView(){
+  const q = (S.cq||'').trim();
+  const match = x => !q || (x.name+' '+x.collection).includes(q);
+  const xs = S.clips.filter(x=>shown(x.client) && match(x));
+  const live = xs.filter(x=>bOf(x.pid)?.status!=='closed');
+  const nOk = live.filter(x=>RV(x)==='approved').length;
+  const cs = S.clients.filter(c=>shown(c.id) && (xs.some(x=>x.client===c.id) || (!q && (S.batches||[]).some(b=>b.client===c.id))));
+  const body = cs.map(c=>{
+    const bs = (S.batches||[]).filter(b=>b.client===c.id && (!q || xs.some(x=>bOf(x.pid)?.id===b.id)));
+    const op = bs.filter(b=>b.status==='open'), cz = bs.filter(b=>b.status!=='open');
+    const loose = xs.filter(x=>x.client===c.id && !bOf(x.pid));
+    return `<h2 class="bcl"><span style="color:${c.color}">●</span>${esc(c.name_he)}</h2>
+      ${op.map(b=>batchBox(b, xs, true)).join('')}
+      ${loose.length?`<div class="bat"><div class="bh"><b>ללא מקבץ</b><small>${loose.length} סרטונים</small></div>${clipGroups(loose)}</div>`:''}
+      ${!op.length&&!loose.length?'<div class="hint">אין מקבץ פתוח</div>':''}
+      ${cz.length?`<details class="arch" data-arch="a:${c.id}" ${q||S.arch.has('a:'+c.id)?'open':''}><summary>ארכיון - ${cz.length} מקבצים סגורים</summary>${cz.map(b=>batchBox(b, xs, false)).join('')}</details>`:''}`;
+  }).join('');
+  return `${filters()}<div class="bar"><input id="cq" placeholder="חיפוש סרטון או מקבץ..." value="${esc(q)}" style="border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:220px">
+    <span class="prog" title="${nOk} מתוך ${live.length}"><i style="width:${live.length?Math.round(100*nOk/live.length):0}%"></i></span>
+    <span style="color:var(--mute)">${nOk} מתוך ${live.length} במקבצים הפתוחים אושרו · לחיצה על סרטון: צפייה, אישור, תיקון</span></div>
+  ${body || '<div class="empty-note">אין סרטונים</div>'}`;
 }
 function nextClip(pid){
-  const xs = S.clips.filter(x=>shown(x.client)).sort(clipOrder), i = xs.findIndex(x=>x.pid===pid);
+  const cur = bOf(pid)?.id;
+  const xs = S.clips.filter(x=>shown(x.client) && bOf(x.pid)?.status!=='closed').sort((a,b)=>((bOf(a.pid)?.id===cur?0:1)-(bOf(b.pid)?.id===cur?0:1)) || clipOrder(a,b)), i = xs.findIndex(x=>x.pid===pid);
   const rest = [...xs.slice(i+1), ...xs.slice(0, Math.max(i,0))];
   return rest.find(x=>['pending','returned'].includes(RV(x))) || null;
 }
@@ -434,8 +477,10 @@ function clipDrawer(s){
   const ed = canEdit(), c = cl(x.client), f = FXS[x.fix_state];
   s.caps ||= {}; s.cuts ||= [];
   const busy = ['queued','running'].includes(x.fix_state);
-  return `<h2>${esc(x.name)}</h2><div class="meta"><span style="color:${c.color}">●</span> ${esc(c.name_he)} · ${esc(x.collection)} · ${Math.round(x.duration||0)} שנ׳
+  const bb = bOf(x.pid), bi = bItem(x.pid), isFile = bi?.kind==='file';
+  return `<h2>${esc(x.name)}</h2><div class="meta"><span style="color:${c.color}">●</span> ${esc(c.name_he)} · ${bb?'מקבץ: '+esc(bb.name)+(bb.status==='closed'?' (ארכיון)':''):esc(x.collection)} · ${Math.round(x.duration||0)} שנ׳
     ${f?` · <span class="tag ${f[1]}">${f[0]}</span>`:''}</div>
+  ${bi?.src?`<div class="hint" style="margin-bottom:6px;direction:ltr;text-align:right;font-size:11px" title="הקובץ האמיתי (במק / OneDrive). באתר רק תצוגה דחוסה">📁 ${esc(bi.src)}</div>`:''}
   ${x.fix_msg?`<div class="hint" style="margin-bottom:10px">${esc(x.fix_msg)}</div>`:''}
   ${x.review_note&&['needs_fix','fixing','returned'].includes(RV(x))?`<div class="hint" style="margin-bottom:10px">ההערה ששלחה ${esc((x.review_by||'').split('@')[0])}: ${esc(x.review_note)}</div>`:''}
   ${ed?`<div class="rv">${RV(x)==='approved'
@@ -443,15 +488,15 @@ function clipDrawer(s){
       : `<button class="btn ok" id="c-approve" ${busy?'disabled':''}>✓ מאושר</button><button class="btn no" id="c-reject">✗ לא מאושר - לתיקון</button>`}
     <span class="sp" style="flex:1"></span><button class="btn" id="c-next">הבא ←</button></div>`:''}
   <div class="fx"><div>
-    ${x.preview_url?`<video id="cv" src="${esc(x.preview_url)}" controls playsinline preload="metadata"></video>`:'<div class="hint">התצוגה של הסרטון עוד בהכנה במק. היא תופיע כאן לבד.</div>'}
+    ${x.preview_url?`<video id="cv" src="${esc(x.preview_url)}" controls playsinline preload="metadata"></video>`:(bb?.purged?'<div class="hint">התצוגה נמחקה מהאתר (30 יום אחרי סגירת המקבץ). הקובץ האמיתי נשאר במק / OneDrive.</div>':'<div class="hint">התצוגה של הסרטון עוד בהכנה במק. היא תופיע כאן לבד.</div>')}
     ${ed?`<div class="f"><label>חיתוך (מוחק את הקטע מהסרטון)</label>
-      ${x.cut_ok?`<div class="acts" style="margin:0"><button class="btn" id="cut-a">⟦ התחלה ${s.ca!=null?fmt(s.ca):''}</button><button class="btn" id="cut-b" ${s.ca==null?'disabled':''}>סוף ⟧ ומחיקה</button></div>
+      ${isFile?'<div class="hint">זה סרטון גמור (לא מהעורך). כתבי את החיתוך בהערה וקלוד ירנדר אותו מחדש.</div>':x.cut_ok?`<div class="acts" style="margin:0"><button class="btn" id="cut-a">⟦ התחלה ${s.ca!=null?fmt(s.ca):''}</button><button class="btn" id="cut-b" ${s.ca==null?'disabled':''}>סוף ⟧ ומחיקה</button></div>
       <div class="cuts">${s.cuts.map((r,i)=>`<span>${fmt(r[0])} - ${fmt(r[1])} <a data-uncut="${i}">✕</a></span>`).join('')}</div>`
       :'<div class="hint">בסרטון הזה יש פתיח או סיום שנוספו בייצוא, אז חיתוך מכאן לא אפשרי. כתבי את החיתוך בהערה.</div>'}</div>`:''}
   </div><div>
-    <div class="f"><label>כתוביות ${ed?'(עורכים ישירות. | = מעבר שורה. לחיצה על הזמן קופצת בסרטון)':''}</label>
+    ${isFile?'':`<div class="f"><label>כתוביות ${ed?'(עורכים ישירות. | = מעבר שורה. לחיצה על הזמן קופצת בסרטון)':''}</label>
     <div class="capl">${(x.caps||[]).map((k,i)=>`<div class="capr" data-ci="${i}"><span class="tm" data-seek="${k.s}">${fmt(k.s)}</span>
-      ${ed?`<textarea class="capt ${s.caps[i]!=null?'ch':''}" data-i="${i}" rows="1">${esc(s.caps[i] ?? k.t)}</textarea>`:`<div style="flex:1;padding:4px">${esc(k.t)}</div>`}</div>`).join('')}</div></div>
+      ${ed?`<textarea class="capt ${s.caps[i]!=null?'ch':''}" data-i="${i}" rows="1">${esc(s.caps[i] ?? k.t)}</textarea>`:`<div style="flex:1;padding:4px">${esc(k.t)}</div>`}</div>`).join('')}</div></div>`}
     ${ed?`<div class="f"><label>הערה לתיקון (כל מה שלא מתקנים ישירות למעלה: זום, צבע, להוריד משפט, לקצר...) - קלוד מבצע אותה בעורך</label><textarea id="c-note" placeholder="למשל: להוריד את המשפט הראשון, ולהגדיל את הכתוביות">${esc(s.note||'')}</textarea></div>
     <div class="acts"><button class="btn pri" id="c-send" ${busy?'disabled':''}>${busy?'תיקון קודם עוד רץ…':'שליחת תיקונים'}</button>
       <button class="btn" id="c-post">תזמון / פרסום</button><button class="btn" data-close="1">סגירה</button></div>
@@ -468,6 +513,13 @@ document.addEventListener('input', e => { if (e.target.classList?.contains('capt
 document.addEventListener('click', async e => {
   const t = e.target;
   const cc = t.closest('[data-c]'); if (cc){ S.sel = {kind:'c', id:cc.dataset.c}; return render(); }
+  const bc = t.closest('[data-bclose],[data-bopen]');
+  if (bc){ const close = !!bc.dataset.bclose, b = (S.batches||[]).find(x=>x.id===(bc.dataset.bclose||bc.dataset.bopen)); if (!b) return;
+    const left = S.clips.filter(x=>bOf(x.pid)?.id===b.id && RV(x)!=='approved').length;
+    if (!confirm(close ? 'לסגור את המקבץ "'+b.name+'" ולהעביר לארכיון?'+(left?' ('+left+' סרטונים עוד לא אושרו)':'') : 'לפתוח מחדש את "'+b.name+'"?')) return;
+    await send('clip_review', b.client, b.id, {batch: close?'close':'reopen'}, (close?'סגירת מקבץ: ':'פתיחת מקבץ: ')+b.name);
+    if (!MOCK){ b.status = close?'closed':'open'; b.closed_at = close?new Date().toISOString():null; b.closed_by = close?S.me.email:null; b.close_reason = close?'manual':null; }
+    return render(); }
   if (S.sel?.kind!=='c') {
     if (t.closest('[data-addm]')){ S.sel = {kind:'addm'}; return render(); }
     const rm = t.closest('[data-rmm]'); if (rm){ if(!confirm('להסיר את '+rm.dataset.rmm+' מהצוות? היא לא תוכל להיכנס יותר.')) return; await send('member_remove', null, rm.dataset.rmm, {email: rm.dataset.rmm}, 'הסרה מהצוות'); return; }
