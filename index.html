@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="he" dir="rtl">
 <head>
-<meta name="build" content="8596c1f">
+<meta name="build" content="d02138c">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -115,7 +115,18 @@ table.g{border-collapse:separate;border-spacing:0;min-width:100%}
 .guide h2{font-size:18px;margin:22px 0 6px}.guide h2:first-child{margin-top:0}
 .team{background:#fff;border:1px solid var(--line);border-radius:var(--rad);max-width:820px}
 .team .tr{display:flex;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
-.team .tr b{min-width:220px}.team .tr span{color:var(--mute);font-size:12px;flex:1}
+.team .tr b{min-width:220px}
+.focus{border:1px solid var(--line);border-radius:999px;padding:6px 12px;background:#fff;font-weight:500}
+.bell{position:relative;border:0;background:none;font-size:20px;cursor:pointer;padding:4px 8px}
+.bell b{position:absolute;top:-2px;left:-2px;background:#c62828;color:#fff;font-size:10px;border-radius:999px;padding:1px 5px;font-weight:700}
+.npanel{position:fixed;top:58px;left:20px;width:min(380px,92vw);max-height:70vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.15);z-index:15}
+.npanel .nh{display:flex;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:700}
+.npanel .ni{padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}.npanel .ni:hover{background:#faf8f3}
+.npanel .ni.un{background:#f2f7ff}.npanel .ni small{display:block;color:var(--mute);font-size:11.5px;margin-top:2px}
+.rv{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#faf8f3;border-radius:10px;padding:10px;margin-bottom:12px}
+.btn.ok{background:#2e7d32;color:#fff;border-color:#2e7d32}.btn.no{background:#fff;color:#b71c1c;border-color:#e57373}
+.prog{height:8px;background:#eee;border-radius:99px;overflow:hidden;min-width:160px;flex:0 0 160px}.prog i{display:block;height:100%;background:#2e7d32}
+.tag.ok{background:#c8e6c9}.tag.fix{background:#ffe0b2}.team .tr span{color:var(--mute);font-size:12px;flex:1}
 @media (max-width:800px){.fx{grid-template-columns:1fr}}
 </style>
 </head>
@@ -130,7 +141,7 @@ const NET = {instagram:'IG',facebook:'FB',tiktok:'TT',youtube_shorts:'YTS',youtu
 const DAYS = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
 let sb = null;
 const S = {view: new URLSearchParams(location.search).get('view') || localStorage.gsView || 'gantt', me:null, clients:[], gantt:[], tasks:[], posts:[], clips:[], pf:'up', notes:{}, beat:null,
-  hide: new Set(JSON.parse(localStorage.gsHide || '[]')), start: null, sel:null, pending:{}, toast:null, err:null};
+  hide: new Set(JSON.parse(localStorage.gsHide || '[]')), focus: localStorage.gsFocus || '', notifs:[], bell:false, start: null, sel:null, pending:{}, toast:null, err:null};
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2,'0');
@@ -139,6 +150,7 @@ const addD = (d,n) => { const x = new Date(d); x.setDate(x.getDate()+n); return 
 const today = () => iso(new Date());
 const cl = id => S.clients.find(c => c.id === id) || {id, name_he:id, color:'#ccc'};
 const canEdit = () => S.me && ['admin','manager'].includes(S.me.role);
+const shown = id => S.focus ? id===S.focus : !S.hide.has(id);
 function toast(t){ S.toast = t; renderToast(); clearTimeout(toast.h); toast.h = setTimeout(()=>{S.toast=null; renderToast();}, 4500); }
 function renderToast(){ let el = $('#toast'); if(!S.toast){ el && el.remove(); return; } if(!el){ el = document.createElement('div'); el.id='toast'; el.className='toast'; document.body.appendChild(el);} el.textContent = S.toast; }
 
@@ -159,6 +171,7 @@ async function load(){
     all(()=>sb.from('posts').select('*').order('when_at'))]);
   S.posts = ps;
   try { S.clips = await all(()=>sb.from('clips').select('*').order('name')); } catch(e) { S.clips = []; }
+  try { const {data} = await sb.from('notifications').select('*').order('created_at',{ascending:false}).limit(60); S.notifs = data||[]; } catch(e) { S.notifs = []; }
   if (S.me?.role==='admin'){ const {data} = await sb.from('members').select('*').order('created_at'); S.members = data||[]; }
   S.clients = c; S.gantt = g; S.tasks = t; S.notes = Object.fromEntries(n.map(x=>[x.gantt_id, x])); S.beat = s.data?.heartbeat_at;
 }
@@ -166,7 +179,7 @@ async function send(type, client, target, payload, label){
   if (MOCK) { toast('מצב בדיקה: ' + label + ' (לא נשלח)'); return; }
   const {data, error} = await sb.from('actions').insert({type, client, target, payload}).select('id').single();
   if (error) { toast('לא נשמר: ' + error.message); return; }
-  S.pending[data.id] = label; render(); toast(type==='post_create'?'נשלח. המק מעלה את הסרטון ומתזמן (עד כ-10 דקות)':'נשלח. המק יעדכן תוך כ-2 דקות');
+  S.pending[data.id] = label; render(); toast(type==='post_create'?'נשלח. המק מעלה את הסרטון ומתזמן (עד כ-10 דקות)':type==='clip_review'?label+' (נרשם תוך כ-2 דקות)':'נשלח. המק יעדכן תוך כ-2 דקות');
   watch(data.id, type==='post_create'?240:40);
 }
 async function watch(id, n=40){
@@ -182,17 +195,20 @@ function head(){
   const age = S.beat ? (Date.now() - new Date(S.beat))/60000 : 1e9;
   const nP = Object.keys(S.pending).length;
   return `<header><div class="brand">סטודיו גלי ניהול<small>גאנט ומשימות של כל הלקוחות</small></div>
-  <nav>${[['gantt','לוח פרסום'],['posts','פרסומים'],['clips','סרטונים'],['tasks','משימות'],['clients','לקוחות'],['guide','מדריך'],...(S.me?.role==='admin'?[['team','צוות']]:[])].map(([k,l])=>`<button data-view="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</nav>
+  <select class="focus" id="focus"><option value="">כל הלקוחות</option>${S.clients.map(c=>`<option value="${c.id}" ${S.focus===c.id?'selected':''}>${esc(c.name_he)}</option>`).join('')}</select>
+  <nav>${[['clips','סרטונים לאישור'],['gantt','לוח פרסום'],['posts','פרסומים'],['tasks','משימות'],['clients','לקוחות'],['guide','מדריך'],...(S.me?.role==='admin'?[['team','צוות']]:[])].map(([k,l])=>`<button data-view="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</nav>
   <div class="sp"></div>
   ${nP?`<span class="pend">${nP} שינויים ממתינים למק…</span>`:''}
+  ${MOCK?'':`<button class="bell" id="bell" title="התראות">🔔${S.notifs.filter(n=>!n.read_at).length?`<b>${S.notifs.filter(n=>!n.read_at).length}</b>`:''}</button>`}
   <div class="who"><span class="beat ${age<10?'ok':'old'}"></span>${age<10?'מסונכרן':'המק לא סונכרן '+(age>1e8?'':Math.round(age)+' דק׳')}<br><b>${esc(S.me?.name||S.me?.email)}</b> · ${({admin:'מנהלת',manager:'מנהלת גאנט',viewer:'צפייה'})[S.me?.role]||''}
   ${MOCK?'':' · <a href="#" id="out">יציאה</a>'}</div></header>`;
 }
 function filters(){
+  if (S.focus) return `<div class="bar"><span class="chip"><i style="background:${cl(S.focus).color}"></i>${esc(cl(S.focus).name_he)}</span><span style="color:var(--mute);font-size:12px">מציג לקוח אחד · "כל הלקוחות" למעלה מחזיר הכול</span></div>`;
   return `<div class="bar">${S.clients.map(c=>`<span class="chip ${S.hide.has(c.id)?'off':''}" data-cl="${c.id}"><i style="background:${c.color}"></i>${esc(c.name_he)}</span>`).join('')}
   <span class="chip" data-cl="*">הכול</span></div>`;
 }
-const vis = () => S.clients.filter(c => !S.hide.has(c.id));
+const vis = () => S.clients.filter(c => shown(c.id));
 
 function gantt(){
   const start = S.start || iso(addD(new Date(), -1));
@@ -216,7 +232,7 @@ function gantt(){
 }
 
 function tasks(){
-  const ts = S.tasks.filter(x => !S.hide.has(x.client));
+  const ts = S.tasks.filter(x => shown(x.client));
   return `${filters()}<div class="bar">${canEdit()?'<button class="btn pri" data-newtask="1">+ משימה חדשה</button>':''}<span style="color:var(--mute)">${ts.filter(x=>x.status!=='done').length} פתוחות</span></div>
   <div class="kan">${TST.map(([k,l])=>{const xs = ts.filter(x=>x.status===k).sort((a,b)=>(a.prio||3)-(b.prio||3) || String(b.updated).localeCompare(String(a.updated)));
     return `<div class="col"><h3><span>${l}</span><span>${xs.length}</span></h3>${xs.map(x=>`<div class="card" data-t="${x.id}" style="border-inline-start-color:${cl(x.client).color}">
@@ -247,12 +263,12 @@ function clients(){
 const SYS = {oneup:'OneUp', make:'Make', zernio:'Zernio'};
 function posts(){
   const t = today(), F = S.pf;
-  let xs = S.posts.filter(p => !S.hide.has(p.client));
+  let xs = S.posts.filter(p => shown(p.client));
   if (F==='up') xs = xs.filter(p => ['scheduled','waiting','publishing'].includes(p.status) || (p.when_at||'')>=t && p.status!=='published');
   if (F==='bad') xs = xs.filter(p => p.status==='failed');
   if (F==='pub') xs = xs.filter(p => p.status==='published').reverse();
   const by = {}; for (const p of xs) (by[(p.when_at||'').slice(0,10)] ||= []).push(p);
-  const nbad = S.posts.filter(p=>p.status==='failed' && !S.hide.has(p.client)).length;
+  const nbad = S.posts.filter(p=>p.status==='failed' && shown(p.client)).length;
   return `${filters()}<div class="bar">${[['up','קרובים'],['bad','נכשלו'+(nbad?' ('+nbad+')':'')],['pub','פורסמו'],['all','הכול']].map(([k,l])=>`<button class="btn ${F===k?'pri':''}" data-pf="${k}">${l}</button>`).join('')}
     ${canEdit()?'<button class="btn pri" data-newpost="1">+ פוסט חדש</button>':''}
     <span style="color:var(--mute)">${xs.length} פוסטים · הפוסטים עצמם במערכות התזמון של כל לקוח</span></div>
@@ -390,16 +406,28 @@ document.addEventListener('click', async e => {
 // ---------------- clips + employee fixes (22.12) ----------------
 const FXS = {queued:['בתור לתיקון','run'], running:['בתיקון','run'], returned:['חזר אחרי תיקונים','ret'], failed:['התיקון נכשל','bad']};
 const fmt = t => { t = Math.max(0, +t||0); return Math.floor(t/60)+':'+pad(Math.floor(t%60))+'.'+Math.floor((t%1)*10); };
+const RV = s => s.approved || s.review_state==='approved' ? 'approved' : ['queued','running'].includes(s.fix_state) ? 'fixing' : s.review_state==='returned' ? 'returned' : s.review_state==='needs_fix' ? 'needs_fix' : 'pending';
+const RVL = {returned:['חזרו מתיקון - לבדיקה','ret'], pending:['ממתינים לאישור',''], fixing:['בתיקון עכשיו','run'], needs_fix:['ממתינים לתיקון','fix'], approved:['מאושרים','ok']};
+const clipOrder = (a,b) => (parseInt(a.name)||999)-(parseInt(b.name)||999) || a.name.localeCompare(b.name);
 function clipsView(){
   const q = (S.cq||'').trim();
-  const xs = S.clips.filter(x=>!S.hide.has(x.client) && (!q || (x.name+' '+x.collection).includes(q)));
-  const by = {}; for (const x of xs) (by[x.client+'|'+x.collection] ||= []).push(x);
+  const xs = S.clips.filter(x=>shown(x.client) && (!q || (x.name+' '+x.collection).includes(q))).sort(clipOrder);
+  const nOk = xs.filter(x=>RV(x)==='approved').length;
+  const card = x => { const f = FXS[x.fix_state], r = RV(x); return `<div class="cc" data-c="${esc(x.pid)}" style="border-inline-start-color:${cl(x.client).color}"><b>${esc(x.name)}</b>
+    <small>${esc(cl(x.client).name_he)} · ${Math.round(x.duration||0)} שנ׳${x.preview_url?'':' · תצוגה בהכנה'}</small>
+    ${r==='approved'?'<span class="tag ok">✓ מאושר</span>':''}${r==='returned'?`<span class="tag ret">חזר אחרי תיקונים${x.fix_round>1?' ('+x.fix_round+')':''}</span>`:''}
+    ${r==='fixing'&&f?`<span class="tag run">${esc(x.fix_msg||f[0])}</span>`:''}${r==='needs_fix'?'<span class="tag fix">נשלח לתיקון</span>':''}${x.fix_state==='failed'?'<span class="tag bad">התיקון נכשל</span>':''}
+    ${x.hint||(x.sent||[]).length?'<span class="tag done">כבר בפרסומים</span>':''}</div>`; };
   return `${filters()}<div class="bar"><input id="cq" placeholder="חיפוש סרטון..." value="${esc(q)}" style="border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:220px">
-    <span style="color:var(--mute)">${xs.length} סרטונים מיוצאים · לחיצה פותחת צפייה, תיקון כתוביות, חיתוך ותזמון</span></div>
-  ${Object.keys(by).map(k=>{const [c, col] = k.split('|'); return `<h3 class="pday">${esc(cl(c).name_he)} · ${esc(col)}</h3><div class="cgrid">${by[k].map(x=>{
-    const f = FXS[x.fix_state]; return `<div class="cc" data-c="${esc(x.pid)}" style="border-inline-start-color:${cl(x.client).color}"><b>${esc(x.name)}</b>
-    <small>${Math.round(x.duration||0)} שנ׳${x.preview_url?'':' · תצוגה בהכנה'}</small>
-    ${f?`<span class="tag ${f[1]}">${f[0]}${x.fix_round>1?' ('+x.fix_round+')':''}</span>`:''}${x.hint||(x.sent||[]).length?'<span class="tag done">כבר בפרסומים</span>':''}${x.approved?'<span class="tag">מאושר</span>':''}</div>`}).join('')}</div>`}).join('') || '<div class="empty-note">אין סרטונים</div>'}`;
+    <span class="prog" title="${nOk} מתוך ${xs.length}"><i style="width:${xs.length?Math.round(100*nOk/xs.length):0}%"></i></span>
+    <span style="color:var(--mute)">${nOk} מתוך ${xs.length} אושרו · לחיצה על סרטון: צפייה, אישור, תיקון כתוביות וחיתוך</span></div>
+  ${['returned','pending','fixing','needs_fix','approved'].map(k=>{const ys = xs.filter(x=>RV(x)===k); if(!ys.length) return '';
+    return `<h3 class="pday">${RVL[k][0]} (${ys.length})</h3><div class="cgrid">${ys.map(card).join('')}</div>`}).join('') || '<div class="empty-note">אין סרטונים</div>'}`;
+}
+function nextClip(pid){
+  const xs = S.clips.filter(x=>shown(x.client)).sort(clipOrder), i = xs.findIndex(x=>x.pid===pid);
+  const rest = [...xs.slice(i+1), ...xs.slice(0, Math.max(i,0))];
+  return rest.find(x=>['pending','returned'].includes(RV(x))) || null;
 }
 function clipDrawer(s){
   const x = S.clips.find(v=>v.pid===s.id); if(!x) return '';
@@ -409,6 +437,11 @@ function clipDrawer(s){
   return `<h2>${esc(x.name)}</h2><div class="meta"><span style="color:${c.color}">●</span> ${esc(c.name_he)} · ${esc(x.collection)} · ${Math.round(x.duration||0)} שנ׳
     ${f?` · <span class="tag ${f[1]}">${f[0]}</span>`:''}</div>
   ${x.fix_msg?`<div class="hint" style="margin-bottom:10px">${esc(x.fix_msg)}</div>`:''}
+  ${x.review_note&&['needs_fix','fixing','returned'].includes(RV(x))?`<div class="hint" style="margin-bottom:10px">ההערה ששלחה ${esc((x.review_by||'').split('@')[0])}: ${esc(x.review_note)}</div>`:''}
+  ${ed?`<div class="rv">${RV(x)==='approved'
+      ? `<span class="tag ok">✓ מאושר${x.review_by?' ע"י '+esc(x.review_by.split('@')[0]):''}</span><button class="btn" id="c-unapprove">ביטול אישור</button>`
+      : `<button class="btn ok" id="c-approve" ${busy?'disabled':''}>✓ מאושר</button><button class="btn no" id="c-reject">✗ לא מאושר - לתיקון</button>`}
+    <span class="sp" style="flex:1"></span><button class="btn" id="c-next">הבא ←</button></div>`:''}
   <div class="fx"><div>
     ${x.preview_url?`<video id="cv" src="${esc(x.preview_url)}" controls playsinline preload="metadata"></video>`:'<div class="hint">התצוגה של הסרטון עוד בהכנה במק. היא תופיע כאן לבד.</div>'}
     ${ed?`<div class="f"><label>חיתוך (מוחק את הקטע מהסרטון)</label>
@@ -419,10 +452,10 @@ function clipDrawer(s){
     <div class="f"><label>כתוביות ${ed?'(עורכים ישירות. | = מעבר שורה. לחיצה על הזמן קופצת בסרטון)':''}</label>
     <div class="capl">${(x.caps||[]).map((k,i)=>`<div class="capr" data-ci="${i}"><span class="tm" data-seek="${k.s}">${fmt(k.s)}</span>
       ${ed?`<textarea class="capt ${s.caps[i]!=null?'ch':''}" data-i="${i}" rows="1">${esc(s.caps[i] ?? k.t)}</textarea>`:`<div style="flex:1;padding:4px">${esc(k.t)}</div>`}</div>`).join('')}</div></div>
-    ${ed?`<div class="f"><label>הערה לתיקון שלא אפשרי כאן (צבע, זום, שער, מוזיקה...)</label><textarea id="c-note">${esc(s.note||'')}</textarea></div>
+    ${ed?`<div class="f"><label>הערה לתיקון (כל מה שלא מתקנים ישירות למעלה: זום, צבע, להוריד משפט, לקצר...) - קלוד מבצע אותה בעורך</label><textarea id="c-note" placeholder="למשל: להוריד את המשפט הראשון, ולהגדיל את הכתוביות">${esc(s.note||'')}</textarea></div>
     <div class="acts"><button class="btn pri" id="c-send" ${busy?'disabled':''}>${busy?'תיקון קודם עוד רץ…':'שליחת תיקונים'}</button>
       <button class="btn" id="c-post">תזמון / פרסום</button><button class="btn" data-close="1">סגירה</button></div>
-    <div class="hint">המק מחיל את התיקונים בעורך, מייצא מחדש ומעלה תצוגה חדשה (בדרך כלל 5-20 דקות). אם הסרטון כבר מתוזמן, צריך לתזמן מחדש את הגרסה המתוקנת.</div>`:''}
+    <div class="hint">המק מחיל את התיקונים בעורך, מייצא מחדש ומעלה תצוגה חדשה (5-20 דקות, עם הערה עד כשעה). כשהסרטון חוזר תקבלי התראה בפעמון 🔔. אם הסרטון כבר מתוזמן, צריך לתזמן מחדש את הגרסה המתוקנת.</div>`:''}
   </div></div>`;
 }
 function capKeep(){
@@ -450,6 +483,15 @@ document.addEventListener('click', async e => {
   if (t.id==='cut-b' && v){ capKeep(); const a = S.sel.ca, b = v.currentTime; if (b-a < 0.1) return toast('הסוף צריך להיות אחרי ההתחלה');
     S.sel.cuts.push([+a.toFixed(2), +b.toFixed(2)]); S.sel.ca = null; render(); v.currentTime = a; return; }
   if (t.dataset.uncut!=null){ capKeep(); S.sel.cuts.splice(+t.dataset.uncut,1); return render(); }
+  if (t.id==='c-next'){ const n = nextClip(S.sel.id); if(!n) return toast('אין עוד סרטונים שממתינים'); S.sel = {kind:'c', id:n.pid}; return render(); }
+  if (t.id==='c-approve' || t.id==='c-unapprove'){ const x = S.clips.find(v=>v.pid===S.sel.id), on = t.id==='c-approve';
+    capKeep(); if (on && (Object.keys(S.sel.caps).length || S.sel.cuts.length || (S.sel.note||'').trim()) && !confirm('יש תיקונים שלא נשלחו. לאשר בלי לשלוח אותם?')) return;
+    await send('clip_review', x.client, x.pid, {state: on?'approved':'pending'}, (on?'✓ אושר: ':'בוטל אישור: ')+x.name);
+    if (!MOCK){ x.review_state = on?'approved':'pending'; x.approved = on; x.review_by = S.me.email; }
+    const n = on ? nextClip(x.pid) : null; S.sel = n ? {kind:'c', id:n.pid} : (on ? null : S.sel); return render(); }
+  if (t.id==='c-reject'){ capKeep(); const s = S.sel;
+    if (!Object.keys(s.caps).length && !s.cuts.length && !(s.note||'').trim()){ const nt = $('#c-note'); nt?.focus(); nt?.scrollIntoView({block:'center'}); return toast('כתבי בהערה מה לתקן (או תקני כתוביות / סמני חיתוך), ואז "שליחת תיקונים"'); }
+    $('#c-send')?.click(); return; }
   if (t.id==='c-post'){ const x = S.clips.find(v=>v.pid===S.sel.id); S.view='posts'; S.sel = {kind:'np', client:x.client, pid:x.pid}; return render(); }
   if (t.id==='c-send'){
     capKeep(); const s = S.sel, x = S.clips.find(v=>v.pid===s.id);
@@ -458,7 +500,8 @@ document.addEventListener('click', async e => {
     const sum = [Object.keys(caps).length?Object.keys(caps).length+' שורות כתוביות':'', s.cuts.length?s.cuts.length+' חיתוכים':'', (s.note||'').trim()?'הערה':''].filter(Boolean).join(', ');
     if (!confirm('לשלוח תיקון ל'+x.name+'? ('+sum+')')) return;
     await send('clip_fix', x.client, x.pid, {caps, cuts:s.cuts, note:(s.note||'').trim()}, 'תיקון '+x.name);
-    S.sel = null; return render();
+    if (!MOCK){ x.review_state = 'needs_fix'; x.review_by = S.me.email; x.review_note = (s.note||'').trim(); }
+    const n = nextClip(x.pid); S.sel = n ? {kind:'c', id:n.pid} : null; return render();
   }
 });
 document.addEventListener('timeupdate', e => {
@@ -513,13 +556,41 @@ function guideView(){
   </div>`;
 }
 
+// ---------------- notifications (23.12) ----------------
+const ago = d => { const m = Math.round((Date.now()-new Date(d))/60000); return m<1?'עכשיו':m<60?`לפני ${m} דק׳`:m<1440?`לפני ${Math.round(m/60)} שע׳`:new Date(d).toLocaleDateString('he-IL'); };
+function notifPanel(){
+  return `<div class="npanel"><div class="nh"><span>התראות</span>${S.notifs.some(n=>!n.read_at)?'<a href="#" id="n-all" style="font-weight:400;font-size:12px">סמני הכול כנקרא</a>':''}</div>
+  ${S.notifs.map(n=>`<div class="ni ${n.read_at?'':'un'}" data-n="${n.id}"><b>${esc(n.title)}</b><small>${esc(n.body||'')}</small><small>${ago(n.created_at)}</small></div>`).join('') || '<div class="empty-note">אין התראות עדיין. כשסרטון ששלחת לתיקון יחזור, ההתראה תופיע כאן.</div>'}</div>`;
+}
+async function markRead(ids){
+  if (!ids.length || MOCK) return; const now = new Date().toISOString();
+  await sb.from('notifications').update({read_at: now}).in('id', ids);
+  S.notifs.forEach(n=>{ if(ids.includes(n.id)) n.read_at = now; });
+}
+document.addEventListener('click', async e => {
+  if (e.target.closest('#bell')){ S.bell = !S.bell; if (S.bell && 'Notification' in window && Notification.permission==='default') Notification.requestPermission(); return render(); }
+  if (e.target.id==='n-all'){ e.preventDefault(); await markRead(S.notifs.filter(n=>!n.read_at).map(n=>n.id)); return render(); }
+  const ni = e.target.closest('[data-n]');
+  if (ni){ const n = S.notifs.find(x=>x.id==ni.dataset.n); await markRead([n.id]); S.bell = false;
+    if (n.pid && S.clips.some(c=>c.pid===n.pid)){ S.view = 'clips'; S.sel = {kind:'c', id:n.pid}; } return render(); }
+  if (S.bell && !e.target.closest('.npanel')){ S.bell = false; render(); }
+}, true);
+function liveNotifs(){
+  sb.channel('my-notifs').on('postgres_changes', {event:'INSERT', schema:'public', table:'notifications', filter:`user_email=eq.${S.me.email}`}, async p => {
+    const n = p.new; S.notifs.unshift(n); toast('🔔 ' + n.title);
+    if ('Notification' in window && Notification.permission==='granted' && document.hidden) new Notification(n.title, {body: n.body||''});
+    try { await load(); } catch(_){} render();   // render() keeps the playing video and caption scroll
+  }).subscribe();
+}
+document.addEventListener('change', e => { if (e.target.id==='focus'){ S.focus = e.target.value; localStorage.gsFocus = S.focus; S.sel = null; render(); } });
+
 // ---------------- render + events ----------------
 function render(){
   if (!S.me) return;
   const V = {tasks, clients, posts, clips:clipsView, guide:guideView, team:teamView};
   const body = (V[S.view] || gantt)();
   const sc = $('.gwrap')?.scrollLeft, oldV = $('#cv'), capS = $('.capl')?.scrollTop;
-  $('#app').innerHTML = head() + `<main>${body}</main><div class="dim ${S.sel?'on':''}" data-close="1"></div><aside class="drw ${S.sel?'on':''} ${S.sel?.kind==='c'?'wide':''}">${drawer()}</aside>`;
+  $('#app').innerHTML = head() + (S.bell ? notifPanel() : '') + `<main>${body}</main><div class="dim ${S.sel?'on':''}" data-close="1"></div><aside class="drw ${S.sel?'on':''} ${S.sel?.kind==='c'?'wide':''}">${drawer()}</aside>`;
   if (sc != null && $('.gwrap')) $('.gwrap').scrollLeft = sc;
   const nv = $('#cv'); if (oldV && nv && oldV.getAttribute('src') === nv.getAttribute('src')) nv.replaceWith(oldV);   // keep playback position
   if (capS != null && $('.capl')) $('.capl').scrollTop = capS;
@@ -602,6 +673,7 @@ async function boot(){
   if (m.role==='manager' && !localStorage.gsSeenGuide){ localStorage.gsSeenGuide = '1'; S.view = 'guide'; }
   try { await load(); } catch(err){ $('#app').innerHTML = '<div class="login"><p>שגיאה בטעינה: '+esc(err.message)+'</p></div>'; return; }
   render();
+  try { liveNotifs(); } catch(_){}
   setInterval(async ()=>{ if(!S.sel){ try{ await load(); render(); }catch(_){} } }, 60000);
 }
 boot();
