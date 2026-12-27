@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>עורך רילס</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='5' fill='%235b54e8'/><rect x='10' y='20' width='12' height='3' rx='1.5' fill='white'/></svg>">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="editor.css?v=ef48980">
+</head>
+<body>
+
+<!-- ============ HOME ============ -->
+<section id="home" class="view">
+  <header class="home-head">
+    <div class="brand"><span class="logo"></span>עורך רילס</div>
+    <div class="muted">כתוביות אוטומטיות, שיפור קול וייצוא לאינסטגרם. הכל נשאר על המחשב שלך.</div>
+  </header>
+
+  <label id="drop" class="drop">
+    <input id="fileInput" type="file" accept="video/*,.mov,.mp4,.m4v,.mkv" hidden>
+    <div class="drop-icon">⬆</div>
+    <div class="drop-title">גרירת סרטון לכאן</div>
+    <div class="muted">או לחיצה לבחירת קובץ מהמחשב</div>
+    <div id="uploadBar" class="bar hidden"><i></i></div>
+    <div id="uploadMsg" class="muted small"></div>
+  </label>
+
+  <div class="section-head">
+    <h2 class="section-title">לקוחות</h2>
+    <button id="newClientBtn" class="btn sm">+ לקוח חדש</button>
+    <a href="#/s" class="btn sm primary">📅 תזמונים</a>
+  </div>
+  <div id="newClientForm" class="preset-form hidden">
+    <input id="newClientName" type="text" placeholder="שם הלקוח">
+    <button id="newClientOk" class="btn sm primary">יצירה</button>
+    <button id="newClientCancel" class="btn sm ghost">ביטול</button>
+  </div>
+  <div id="clientList" class="client-grid"></div>
+
+  <div class="section-head">
+    <h2 class="section-title">מקבצים</h2>
+    <button id="newCollBtn" class="btn sm">+ מקבץ חדש</button>
+  </div>
+  <div id="newCollForm" class="preset-form hidden">
+    <input id="newCollName" type="text" placeholder="שם המקבץ, למשל: שקד בארי - נובמבר">
+    <button id="newCollOk" class="btn sm primary">יצירה</button>
+    <button id="newCollCancel" class="btn sm ghost">ביטול</button>
+  </div>
+  <div id="collList" class="coll-grid"></div>
+  <div id="collEmpty" class="muted empty small hidden">מקבץ = כמה סרטונים שעורכים ומייצאים ביחד (אותו עיצוב, אותה מהירות, ייצוא לתיקייה אחת).</div>
+
+  <h2 class="section-title">הסרטונים שלי</h2>
+  <div id="projList" class="proj-grid"></div>
+  <div id="projEmpty" class="muted empty hidden">עוד אין סרטונים. גוררים סרטון ראשון למעלה.</div>
+</section>
+
+
+<!-- ============ SCHEDULE ============ -->
+<section id="sched" class="view hidden">
+  <header class="topbar">
+    <div class="tb-right">
+      <div class="brand small"><span class="logo"></span>עורך רילס</div>
+      <span class="sep"></span>
+      <div class="proj-name">תזמונים</div>
+      <span id="scTag" class="tag"></span>
+      <button id="scBack" class="btn ghost">→ ראשי</button>
+    </div>
+    <div class="tb-left">
+      <button id="scRefresh" class="btn ghost">↻ רענון מהמערכות</button>
+      <button id="scNew" class="btn primary">+ פוסט חדש</button>
+    </div>
+  </header>
+  <div class="coll-body sc-body">
+    <div class="sc-filters">
+      <div id="scClients" class="sc-chips"></div>
+      <div class="sc-chips" id="scViews">
+        <button class="sc-chip on" data-v="up">קרובים</button>
+        <button class="sc-chip" data-v="pub">פורסמו</button>
+        <button class="sc-chip" data-v="bad">דורש טיפול</button>
+        <button class="sc-chip" data-v="all">הכל</button>
+      </div>
+      <input id="scSearch" type="search" placeholder="חיפוש בטקסט או בשם הסרטון">
+    </div>
+    <div id="scJobs"></div>
+    <div id="scErrors" class="muted small"></div>
+    <div id="scList"><div class="muted">טוען את כל התזמונים מכל המערכות…</div></div>
+  </div>
+
+  <div id="scModal" class="sc-modal hidden">
+    <div class="sc-dialog card">
+      <div class="sc-dhead"><b>פוסט חדש</b><button id="scClose" class="btn sm ghost">✕</button></div>
+      <label>לקוח <select id="nwClient"></select></label>
+      <label>סרטון <input id="nwFilter" type="search" placeholder="חיפוש סרטון"></label>
+      <div id="nwClips" class="sc-clips"></div>
+      <div class="sc-row"><span class="muted small">רשתות:</span><span id="nwNets"></span></div>
+      <div class="sc-row">
+        <label class="chk"><input type="radio" name="nwWhen" value="now"> עכשיו</label>
+        <label class="chk"><input type="radio" name="nwWhen" value="at" checked> בתאריך:</label>
+        <input id="nwAt" type="datetime-local">
+      </div>
+      <div id="nwNote" class="muted small"></div>
+      <label>כותרת (ליוטיוב) <input id="nwTitle" type="text"></label>
+      <label>טקסט לפוסט <textarea id="nwText" rows="5"></textarea></label>
+      <div class="btn-row tight">
+        <button id="nwGo" class="btn primary">לתזמן</button>
+        <span id="nwMsg" class="muted small"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CLIENT ============ -->
+<section id="client" class="view hidden">
+  <header class="topbar">
+    <div class="tb-right">
+      <div class="brand small"><span class="logo"></span>עורך רילס</div>
+      <span class="sep"></span>
+      <span id="clDot" class="cl-dot"></span>
+      <div id="clName" class="proj-name"></div>
+      <span id="clTag" class="tag"></span>
+      <button id="clBackBtn" class="btn ghost">→ כל הסרטונים</button>
+    </div>
+    <div class="tb-left">
+      <button id="clSched" class="btn">📅 התזמונים של הלקוח</button>
+      <button id="clNewColl" class="btn">+ מקבץ חדש ללקוח</button>
+    </div>
+  </header>
+  <div class="coll-body">
+    <div class="card client-form">
+      <div class="cf-grid">
+        <label>שם <input id="cf_name" type="text"></label>
+        <label>צבע <input id="cf_color" type="color"></label>
+        <label>תבנית כתוביות <select id="cf_preset"></select></label>
+        <label>מהירות <select id="cf_speed"><option value="1">1.0x</option><option value="1.05">1.05x</option><option value="1.1">1.1x</option><option value="1.15">1.15x</option><option value="1.2">1.2x</option></select></label>
+        <label>שעת פרסום <input id="cf_time" type="time"></label>
+        <label class="chk"><input id="cf_fillers" type="checkbox"> ניקוי היסוסים אוטומטי</label>
+        <label>קטגוריה ב-OneUp <input id="cf_cat" type="text" placeholder="רק ללקוחות OneUp"></label>
+      </div>
+      <div class="cf-row"><span class="muted small">רשתות מאושרות:</span><span id="cf_nets"></span></div>
+      <div class="cf-row"><span class="muted small">ימי פרסום:</span><span id="cf_days"></span></div>
+      <div class="cf-row"><span class="muted small">מערכת תזמון:</span><span id="cf_sched"></span></div>
+      <div class="btn-row tight">
+        <button id="cfSave" class="btn sm primary">שמירה</button>
+        <button id="cfTest" class="btn sm ghost">בדיקת חיבור למערכת התזמון</button>
+      </div>
+      <div id="cfTestOut" class="muted small"></div>
+    </div>
+    <h3 class="section-title">מקבצים</h3>
+    <div id="clColls" class="coll-grid"></div>
+    <h3 class="section-title admin-only">לוח פרסום (כל המקבצים + מה שכבר מתוזמן במערכת)</h3>
+    <div id="clGantt" class="gantt-wrap"></div>
+  </div>
+</section>
+
+<!-- ============ COLLECTION ============ -->
+<section id="collection" class="view hidden">
+  <header class="topbar">
+    <div class="tb-right">
+      <div class="brand small"><span class="logo"></span>עורך רילס</div>
+      <span class="sep"></span>
+      <div id="collName" class="proj-name"></div>
+      <span id="collTag" class="tag"></span>
+      <button id="collBackBtn" class="btn ghost">→ כל הסרטונים</button>
+    </div>
+    <div class="tb-left">
+      <button id="collAddBtn" class="btn">+ הוספת סרטונים</button>
+      <input id="collFileInput" type="file" accept="video/*,.mov,.mp4,.m4v,.mkv" multiple hidden>
+      <button id="collRunBtn" class="btn primary">▶ עיבוד מלא לכולם</button>
+    </div>
+  </header>
+  <div class="coll-body">
+    <nav class="tabs coll-tabs">
+      <button class="tab active" data-ctab="clips">סרטונים</button>
+      <button class="tab" data-ctab="plan">לוח פרסום</button>
+    </nav>
+    <div id="ctab-plan" class="hidden">
+      <div class="coll-settings">
+        <label>לקוח <select id="planClient"></select></label>
+        <label>מתאריך <input id="planStart" type="date"></label>
+        <label>בשעה <input id="planTime" type="time" value="18:00"></label>
+        <span id="planDays"></span>
+        <button id="planMake" class="btn sm primary">יצירת לוח פרסום</button>
+        <button id="planTexts" class="btn sm ghost">טעינת טקסטים מקובץ</button>
+        <input id="planTextsInput" type="file" accept=".txt,text/plain" hidden>
+        <button id="planRefresh" class="btn sm ghost">רענון מהמערכת</button>
+      </div>
+      <div id="planNote" class="muted small"></div>
+      <div id="ganttBox" class="gantt-wrap"></div>
+      <div id="planTable" class="plan-table"></div>
+      <div class="btn-row">
+        <button id="planDry" class="btn">בדיקה (בלי לשלוח)</button>
+        <button id="planSend" class="btn primary">שליחה לתזמון</button>
+      </div>
+      <pre id="planReport" class="plan-report hidden"></pre>
+    </div>
+    <div id="ctab-clips">
+    <div id="collUpload" class="notice hidden"></div>
+    <div class="coll-settings">
+      <label>לקוח <select id="collClient"></select></label>
+      <label>תבנית <select id="collPreset"></select></label>
+      <label>מהירות <select id="collSpeed"><option value="1">1.0x</option><option value="1.05">1.05x</option><option value="1.1">1.1x</option><option value="1.15">1.15x</option><option value="1.2">1.2x</option></select></label>
+      <label>קול <select id="collAudio"><option value="enhanced">משופר</option><option value="original">מקורי</option></select></label>
+      <span class="muted small" id="collOut"></span>
+      <button id="collOpenOut" class="btn xs ghost">פתיחת תיקיית הייצוא</button>
+    </div>
+    <div class="bulkbar">
+      <span id="selCount" class="muted small">כל הסרטונים</span>
+      <button data-bulk="auto" class="btn sm">▶ עיבוד מלא</button>
+      <button data-bulk="enhance" class="btn sm ghost">✨ שיפור אודיו</button>
+      <button data-bulk="tighten" class="btn sm ghost">✂ הידוק שתיקות</button>
+      <button data-bulk="fillers" class="btn sm ghost">🧹 ניקוי היסוסים</button>
+      <button data-bulk="transcribe" class="btn sm ghost">תמלול מחדש</button>
+      <button data-bulk="export" class="btn sm ghost">ייצוא</button>
+      <span class="sep"></span>
+      <input id="findTxt" type="text" placeholder="חיפוש בכתוביות">
+      <input id="replTxt" type="text" placeholder="להחליף ב…">
+      <button data-bulk="replace" class="btn sm ghost">החלפה בכולם</button>
+      <span class="sep"></span>
+      <button data-bulk="remove" class="btn sm ghost">הסרה מהמקבץ</button>
+    </div>
+    <p class="muted small bulk-hint">הפעולות חלות על הסרטונים המסומנים, ואם לא סומן כלום, על כל המקבץ. הכל רץ על המחשב, אחד אחרי השני.</p>
+    <table class="coll-table">
+      <thead><tr>
+        <th><input type="checkbox" id="selAll"></th><th></th><th>סרטון</th><th>אורך</th><th>מצב</th>
+        <th>קול</th><th>שתיקות</th><th>היסוסים</th><th>מילים</th><th>טקסט מתוקן</th><th>שורות ארוכות</th><th>איכות (PSNR)</th><th>אושר</th><th></th>
+      </tr></thead>
+      <tbody id="collRows"></tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ EDITOR ============ -->
+<section id="editor" class="view hidden">
+  <header class="topbar">
+    <div class="tb-right">
+      <div class="brand small"><span class="logo"></span>עורך רילס</div>
+      <span class="sep"></span>
+      <div id="projName" class="proj-name"></div>
+      <span id="projTag" class="tag"></span>
+      <button id="backBtn" class="btn ghost">→ כל הסרטונים</button>
+      <span id="navBox" class="nav-box hidden">
+        <button id="prevBtn" class="btn xs ghost" title="הסרטון הקודם במקבץ">→ הקודם</button>
+        <span id="navPos" class="muted small"></span>
+        <button id="nextBtn" class="btn xs ghost" title="הסרטון הבא במקבץ">הבא ←</button>
+      </span>
+    </div>
+    <div class="tb-left">
+      <span id="saveState" class="muted small"></span>
+      <button id="helpBtn" class="btn xs ghost" title="קיצורי מקלדת (?)">⌨</button>
+      <button id="approveBtn" class="btn" title="סימון הסרטון כמאושר (⌘/Ctrl+Enter = אישור ומעבר לבא)">✓ אישור</button>
+      <button id="saveBtn" class="btn">שמירה</button>
+      <button id="schedBtn" class="btn" title="פרסום או תזמון של הסרטון המיוצא">📅 תזמון</button>
+      <button id="exportBtn" class="btn primary">ייצוא הסרטון</button>
+      <button id="exportApproveBtn" class="btn primary" title="שומר, מייצא ברקע, מסמן כמאושר כשהייצוא מסתיים, ועובר לסרטון הבא (⌘/Ctrl+Shift+Enter)">ייצוא + אישור ←</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <div class="player-col">
+      <div id="stage" class="stage">
+        <video id="vid" playsinline preload="auto"></video>
+        <img id="capImg" class="cap-img" alt="">
+        <div id="stageMsg" class="stage-msg hidden"><div class="spinner"></div><div id="stageMsgText"></div><div class="bar"><i id="stageBar"></i></div></div>
+      </div>
+      <div class="controls">
+        <button id="playBtn" class="btn play">▶ נגן</button>
+        <span id="timeLbl" class="time">0:00.0 / 0:00.0</span>
+        <button id="enhanceBtn" class="btn enhance">✨ שיפור איכות אודיו</button>
+      </div>
+    </div>
+
+    <div class="side">
+      <nav class="tabs">
+        <button class="tab active" data-tab="caps">כתוביות</button>
+        <button class="tab" data-tab="style">עיצוב הכתוביות</button>
+        <button class="tab" data-tab="audio">אודיו</button>
+      </nav>
+
+      <!-- captions -->
+      <div id="tab-caps" class="tab-body">
+        <div class="caps-tools">
+          <button id="addLineBtn" class="btn sm">+ שורה</button>
+          <button id="retransBtn" class="btn sm ghost">תמלול מחדש</button>
+          <button id="fillersBtn" class="btn sm ghost" title="חיתוך אההה, אממ, גמגומים ומילים כפולות, עם בדיקה בתמלול שלא נחתכה מילה">🧹 ניקוי היסוסים</button>
+          <button id="fillersUndoBtn" class="btn sm ghost hidden" title="החזרת מה שהניקוי חתך">↶ ביטול ניקוי</button>
+          <span id="capsCount" class="muted small"></span>
+          <span class="muted small hint">Enter = שורה הבאה · <span id="pipeHint">| = ירידת שורה · </span>רווח = נגן/עצור · ⌘/Ctrl+S = שמירה</span>
+        </div>
+        <div id="capsStatus" class="notice hidden"></div>
+        <div id="capList" class="cap-list"></div>
+      </div>
+
+      <!-- style -->
+      <div id="tab-style" class="tab-body hidden">
+        <div class="form">
+          <label class="row"><span>תבנית</span>
+            <select id="presetSel"></select></label>
+          <label class="row"><span>פונט</span>
+            <select id="fontSel"></select></label>
+          <label class="row"><span>פריסה</span>
+            <select id="st_layout"><option value="line">שורה אחת</option><option value="groups">עד שתי שורות לפי משמעות</option></select></label>
+          <label class="row"><span>גודל</span>
+            <input type="range" id="st_size" min="1.2" max="6" step="0.05"><output data-for="st_size"></output></label>
+          <label class="row"><span>גובה על המסך</span>
+            <input type="range" id="st_y" min="15" max="95" step="0.5"><output data-for="st_y"></output></label>
+          <label class="row"><span>עיגון הכתובית</span>
+            <select id="st_anchor"><option value="bottom">שורה אחרונה קבועה (למטה)</option><option value="top">שורה ראשונה קבועה (למעלה)</option></select></label>
+          <label class="row"><span>רוחב הכתובית</span>
+            <input type="range" id="st_max_width" min="40" max="100" step="0.5"><output data-for="st_max_width"></output></label>
+          <label class="row"><span>מרכז הכתובית (אופקי)</span>
+            <input type="range" id="st_cx" min="10" max="90" step="0.5"><output data-for="st_cx"></output></label>
+          <label class="row"><span>צל</span>
+            <input type="range" id="st_shadow" min="0" max="100" step="1"><output data-for="st_shadow"></output></label>
+          <label class="row"><span>ריכוך הצל</span>
+            <input type="range" id="st_shadow_blur" min="0" max="40" step="1"><output data-for="st_shadow_blur"></output></label>
+          <label class="row"><span>מסגרת צל סביב האותיות</span>
+            <input type="range" id="st_outline" min="0" max="20" step="1"><output data-for="st_outline"></output></label>
+          <label class="row"><span>מסגרת שחורה חדה</span>
+            <input type="range" id="st_stroke" min="0" max="15" step="0.1"><output data-for="st_stroke"></output></label>
+          <label class="row"><span>מרווח בין שורות</span>
+            <input type="range" id="st_line_h" min="0.9" max="1.8" step="0.01"><output data-for="st_line_h"></output></label>
+          <label class="row"><span>אורך שורה מקסימלי</span>
+            <input type="range" id="st_max_chars" min="10" max="36" step="1"><output data-for="st_max_chars"></output></label>
+          <div class="row"><span>צבע</span>
+            <div class="swatches" id="swatches"></div>
+            <input type="color" id="st_color" title="בחירת צבע אחר"></div>
+          <div class="row"><span>הדגשת המילה שנאמרת</span>
+            <div class="swatches" id="hlSwatches"></div>
+            <input type="color" id="st_highlight" title="צבע ההדגשה"></div>
+        </div>
+        <div class="btn-row">
+          <button id="styleDefaultBtn" class="btn sm ghost">ברירת מחדל</button>
+          <button id="styleSaveBtn" class="btn sm">שמירת עיצוב</button>
+          <button id="presetSaveBtn" class="btn sm">שמירה כתבנית</button>
+          <button id="exactBtn" class="btn sm">תצוגה מדויקת של הפריים</button>
+        </div>
+        <div id="presetForm" class="preset-form hidden">
+          <input id="presetName" type="text" placeholder="שם התבנית, למשל: צהוב גדול">
+          <label class="chk"><input type="checkbox" id="presetDefault"> ברירת מחדל לסרטונים חדשים</label>
+          <button id="presetConfirm" class="btn sm primary">שמירה</button>
+          <button id="presetCancel" class="btn sm ghost">ביטול</button>
+        </div>
+        <p class="muted small mac-note">הכתובית בנגן מצוירת באותו מנוע שצורב אותה בייצוא, אז מה שרואים זה מה שיוצא.</p>
+      </div>
+
+      <!-- audio -->
+      <div id="tab-audio" class="tab-body hidden">
+        <div id="audioIntro" class="notice">
+          ✨ <b>שיפור איכות אודיו</b> מנקה רעשי רקע, מלטש את הקול ומסיר את ההד של החדר, כאילו הוקלט באולפן. הקול נשאר הקול המקורי, שום דבר לא מיוצר מחדש.
+        </div>
+        <div id="audioProgress" class="progress-card hidden"><div id="audioProgMsg"></div><div class="bar"><i id="audioBar"></i></div></div>
+        <div id="audioOptions" class="audio-opts"></div>
+        <div class="btn-row">
+          <button id="customAudioBtn" class="btn sm ghost">העלאת קובץ קול משלי</button>
+          <input id="customAudioInput" type="file" accept="audio/*,video/*" hidden>
+        </div>
+        <audio id="listenAudio" preload="auto"></audio>
+        <div class="pod-box">
+          <h4>פודקאסט / כמה דוברים</h4>
+          <p class="muted small">מזהה מי מדבר בכל מילה, צובע את המילה המודגשת לפי הדובר, ומפצל כתובית כשהדובר מתחלף.</p>
+          <div class="btn-row tight">
+            <button id="spkVoiceBtn" class="btn sm">🎙 זיהוי לפי הקול</button>
+            <button id="spkMicABtn" class="btn sm ghost" data-spk="A">מיקרופון של דובר 1</button>
+            <button id="spkMicBBtn" class="btn sm ghost" data-spk="B">מיקרופון של דובר 2</button>
+            <button id="spkMicsBtn" class="btn sm ghost hidden">זיהוי לפי המיקרופונים</button>
+            <input id="micInput" type="file" accept="audio/*,video/*" hidden>
+          </div>
+          <div id="spkStatus" class="muted small"></div>
+          <div id="spkList" class="spk-list"></div>
+          <h4 class="mc-h">מצלמה לכל דובר</h4>
+          <p class="muted small">מעלים את המצלמה הנוספת (מתחילה באותו רגע כמו הסרטון), בוחרים איזו מצלמה לכל דובר, והייצוא עובר אוטומטית למי שמדבר.</p>
+          <div class="btn-row tight">
+            <button id="camBBtn" class="btn sm ghost">העלאת מצלמה נוספת</button>
+            <input id="camInput" type="file" accept="video/*,.mov,.mp4" hidden>
+            <label class="chk"><input id="mcOn" type="checkbox"> החלפת מצלמה לפי הדובר</label>
+            <label class="chk">שוט מינימלי <input id="mcMin" type="number" min="0.5" max="10" step="0.5" value="2" style="width:56px"> שנ׳</label>
+          </div>
+          <div id="mcMap" class="spk-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- timeline -->
+  <div class="timeline-wrap">
+    <div class="tl-tools">
+      <div class="tl-edit">
+        <button id="tlSplit" class="btn xs ghost" title="פיצול במיקום הסמן (S)">✂ פיצול</button>
+        <button id="tlDelete" class="btn xs ghost" title="מחיקת הקטע או הטווח המסומן (Delete)">🗑 מחיקה</button>
+        <button id="tlCrop" class="btn xs ghost" title="להשאיר רק את הטווח המסומן">⬚ חיתוך לטווח</button>
+        <button id="tlTrimStart" class="btn xs ghost" title="מחיקה מההתחלה עד הסמן ([)">⇤ עד כאן</button>
+        <button id="tlTrimEnd" class="btn xs ghost" title="מחיקה מהסמן עד הסוף (])">מכאן ⇥</button>
+        <span class="tl-sep"></span>
+        <button id="tlUndo" class="btn xs ghost" title="ביטול (⌘/Ctrl+Z)">↶</button>
+        <button id="tlRedo" class="btn xs ghost" title="חזרה (⌘/Ctrl+Shift+Z)">↷</button>
+        <span id="tlInfo" class="muted small"></span>
+      </div>
+      <div class="tl-zoom">
+        <span class="muted small">Shift+גרירה = סימון טווח · ⌘/Ctrl+גלגלת = זום</span>
+        <button id="zoomOut" class="btn xs ghost">−</button>
+        <input id="zoomRange" type="range" min="0" max="100" value="0">
+        <button id="zoomIn" class="btn xs ghost">+</button>
+        <button id="zoomFit" class="btn xs ghost">התאמה</button>
+      </div>
+    </div>
+    <div id="tl" class="timeline">
+      <div id="tlInner" class="tl-inner">
+        <div id="tlRuler" class="tl-ruler"></div>
+        <div id="tlVideo" class="tl-video"></div>
+        <div id="tlCaps" class="tl-caps"></div>
+        <div id="tlSel" class="tl-sel hidden"></div>
+        <div id="tlWave" class="tl-wave"></div>
+        <div id="tlHead" class="tl-head"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- export dialog -->
+<div id="exportModal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-x" data-close>✕</button>
+    <h3>ייצוא הסרטון</h3>
+    <div id="exportProgress" class="progress-card"><div id="exportMsg">מתחיל…</div><div class="bar"><i id="exportBar"></i></div></div>
+    <div id="exportDone" class="hidden">
+      <div class="dl-card">
+        <div><b>גרסה מומלצת לאינסטגרם</b><div id="dlInfoIg" class="muted small"></div></div>
+        <a id="dlIg" class="btn primary" href="#">הורדה</a>
+      </div>
+      <div class="dl-card">
+        <div><b>גרסה באיכות מקור</b><div id="dlInfoSrc" class="muted small"></div></div>
+        <a id="dlSrc" class="btn" href="#">הורדה</a>
+        <button id="mkSrc" class="btn hidden">ייצוא גם באיכות מקור</button>
+      </div>
+      <button id="revealBtn" class="btn sm ghost">פתיחת התיקייה במחשב</button>
+    </div>
+    <div id="exportErr" class="notice err hidden"></div>
+  </div>
+</div>
+
+<!-- exact frame dialog -->
+<div id="frameModal" class="modal hidden">
+  <div class="modal-card frame-card">
+    <button class="modal-x" data-close>✕</button>
+    <h3>תצוגה מדויקת של הפריים</h3>
+    <p class="muted small">פריים אמיתי מהייצוא לאינסטגרם, כולל הכתובית צרובה.</p>
+    <div class="frame-box"><img id="frameImg" alt=""><div id="frameLoading" class="spinner"></div></div>
+  </div>
+</div>
+
+<!-- keyboard shortcuts -->
+<div id="helpModal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-x" data-close>✕</button>
+    <h3>קיצורי מקלדת</h3>
+    <table class="keys">
+      <tr><td><kbd>רווח</kbd> / <kbd>K</kbd></td><td>נגן / עצור</td></tr>
+      <tr><td><kbd>J</kbd> / <kbd>L</kbd></td><td>3 שניות אחורה / קדימה</td></tr>
+      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>פריים אחד (עם Shift: שנייה)</td></tr>
+      <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>הכתובית הקודמת / הבאה</td></tr>
+      <tr><td><kbd>S</kbd></td><td>פיצול הווידאו במיקום הסמן</td></tr>
+      <tr><td><kbd>I</kbd> / <kbd>O</kbd></td><td>תחילת / סוף טווח לסימון</td></tr>
+      <tr><td><kbd>Delete</kbd></td><td>מחיקת הקטע או הטווח המסומן (הכל זז פנימה)</td></tr>
+      <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>מחיקה מההתחלה עד הסמן / מהסמן עד הסוף</td></tr>
+      <tr><td><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd></td><td>ביטול (עם Shift: חזרה)</td></tr>
+      <tr><td><kbd>⌘/Ctrl</kbd>+<kbd>S</kbd></td><td>שמירה</td></tr>
+      <tr><td><kbd>⌘/Ctrl</kbd>+<kbd>Enter</kbd></td><td class="mac-only">אישור הסרטון ומעבר לבא במקבץ</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>ביטול סימון</td></tr>
+    </table>
+    <p class="muted small">גרירת הקצה של קטע וידאו בציר הזמן מקצרת או מאריכה אותו. כפתור ✂ בשורת כתובית מוחק את המשפט גם מהווידאו.</p>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="editor-caps.js?v=ef48980"></script>
+<script src="editor-site.js?v=ef48980"></script>
+</body>
+</html>

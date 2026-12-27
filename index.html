@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="he" dir="rtl">
 <head>
-<meta name="build" content="14a68fc">
+<meta name="build" content="ef48980">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -174,18 +174,21 @@ async function load(){
     return;
   }
   const all = async (q) => { let out=[], from=0; for(;;){ const {data, error} = await q().range(from, from+999); if(error) throw error; out = out.concat(data); if(data.length<1000) return out; from+=1000; } };
-  const [c, g, t, n, s, ps] = await Promise.all([
+  const [c, g, t, n, s, ps, ci] = await Promise.all([
     all(()=>sb.from('clients').select('*').order('sort')),
     all(()=>sb.from('gantt').select('*').order('when_at')),
     all(()=>sb.from('tasks').select('*').order('id')),
     all(()=>sb.from('gantt_notes').select('*')),
     sb.from('settings').select('heartbeat_at,info').maybeSingle(),
-    all(()=>sb.from('posts').select('*').order('when_at'))]);
+    all(()=>sb.from('posts').select('*').order('when_at')),
+    all(()=>sb.from('client_info').select('*')).catch(()=>[])]);
   S.posts = ps;
   try { S.clips = await all(()=>sb.from('clips').select('*').order('name')); } catch(e) { S.clips = []; }
   try { const {data} = await sb.from('notifications').select('*').order('created_at',{ascending:false}).limit(60); S.notifs = data||[]; } catch(e) { S.notifs = []; }
   if (S.me?.role==='admin'){ const {data} = await sb.from('members').select('*').order('created_at'); S.members = data||[]; }
-  S.clients = c; S.gantt = g; S.tasks = t; S.notes = Object.fromEntries(n.map(x=>[x.gantt_id, x])); S.beat = s.data?.heartbeat_at; S.batches = s.data?.info?.batches || []; S.slots = s.data?.info?.slots || {};
+  S.clients = c; S.gantt = g; S.tasks = t; S.notes = Object.fromEntries(n.map(x=>[x.gantt_id, x])); S.beat = s.data?.heartbeat_at; 
+  // batches + free slots: one row per client, only the clients this person may see (27.12; before: settings.info)
+  S.batches = ci.length ? ci.flatMap(x=>x.batches||[]) : (s.data?.info?.batches || []); S.slots = ci.length ? Object.fromEntries(ci.map(x=>[x.client, x.slots||[]])) : (s.data?.info?.slots || {});
 }
 async function send(type, client, target, payload, label){
   if (MOCK) { toast('מצב בדיקה: ' + label + ' (לא נשלח)'); return; }
@@ -421,10 +424,10 @@ const fmt = t => { t = Math.max(0, +t||0); return Math.floor(t/60)+':'+pad(Math.
 const RV = s => s.approved || s.review_state==='approved' ? 'approved' : ['queued','running'].includes(s.fix_state) ? 'fixing' : s.review_state==='returned' ? 'returned' : s.review_state==='needs_fix' ? 'needs_fix' : 'pending';
 const RVL = {returned:['חזרו מתיקון - לבדיקה','ret'], pending:['ממתינים לאישור',''], fixing:['בתיקון עכשיו','run'], needs_fix:['ממתינים לתיקון','fix'], approved:['מאושרים','ok']};
 const clipOrder = (a,b) => (parseInt(a.name)||999)-(parseInt(b.name)||999) || a.name.localeCompare(b.name);
-// batches (מקבצים, 23.12): settings.info.batches = [{id, client, name, created, status, closed_at, close_reason, purged, items:[{pid, kind, name, src}]}]
+// batches (מקבצים, 23.12): client_info.batches = [{id, client, name, created, status, closed_at, close_reason, purged, items:[{pid, kind, name, src}]}]
 S.arch = new Set();
 document.addEventListener('toggle', e => { const k = e.target.dataset?.arch; if (k) e.target.open ? S.arch.add(k) : S.arch.delete(k); }, true);
-// approve + schedule (23.12): free slots per client come from the Mac (settings.info.slots: Shabbat, 3h gap, one a day)
+// approve + schedule (23.12): free slots per client come from the Mac (client_info.slots: Shabbat, 3h gap, one a day)
 S.usedSlots = new Set();
 const freeSlots = c => { const sl = (S.slots?.[c]||[]).filter(w=>!S.usedSlots.has(c+'|'+w)); return sl.length ? sl : [iso(addD(new Date(),1))+' 17:30']; };
 const slotLabel = w => { const d = new Date(w.replace(' ','T')); return d.toLocaleDateString('he-IL',{weekday:'short', day:'numeric', month:'numeric'})+' '+w.slice(11,16); };
@@ -524,12 +527,24 @@ function nextClip(pid){
   const rest = [...xs.slice(i+1), ...xs.slice(0, Math.max(i,0))];
   return rest.find(x=>['pending','returned'].includes(RV(x))) || null;
 }
+// clips.preview_url = 'preview:<fp>': the page signs a 4h link itself, and storage allows it only for a clip this person may see (27.12)
+const PVU = {};
+function pvSrc(x){
+  const u = x.preview_url || ''; if (!u.startsWith('preview:')) return u;
+  const k = x.pid+'|'+u, c = PVU[k]; if (c?.url && c.exp > Date.now()) return c.url;
+  if (!c?.wait){ PVU[k] = {wait:1}; sb.storage.from('previews').createSignedUrl(x.pid+'.mp4', 4*3600).then(({data, error})=>{
+    if (error || !data){ delete PVU[k]; toast('התצוגה לא נטענה. אפשר לרענן את הדף'); return; }
+    PVU[k] = {url: data.signedUrl, exp: Date.now()+3.5*3600e3};
+    const v = $('#cv'); if (v && v.dataset.k===k) v.src = data.signedUrl; }); }
+  return '';
+}
 function clipDrawer(s){
   const x = S.clips.find(v=>v.pid===s.id); if(!x) return '';
   const ed = canEdit(), c = cl(x.client), f = FXS[x.fix_state];
   s.caps ||= {}; s.cuts ||= [];
   const busy = ['queued','running'].includes(x.fix_state);
   const bb = bOf(x.pid), bi = bItem(x.pid), isFile = bi?.kind==='file';
+  const site = ed && !isFile && !!x.edit_sig, ed2 = ed && !site;      // site = open in the editor (editor.html); ed2 = the old quick controls
   return `<h2>${esc(x.name)}</h2><div class="meta"><span style="color:${c.color}">●</span> ${esc(c.name_he)} · ${bb?'מקבץ: '+esc(bb.name)+(bb.status==='closed'?' (ארכיון)':''):esc(x.collection)} · ${Math.round(x.duration||0)} שנ׳
     ${f?` · <span class="tag ${f[1]}">${f[0]}</span>`:''}</div>
   ${bi?.src?`<div class="hint" style="margin-bottom:6px;direction:ltr;text-align:right;font-size:11px" title="הקובץ האמיתי (במק / OneDrive). באתר רק תצוגה דחוסה">📁 ${esc(bi.src)}</div>`:''}
@@ -540,17 +555,19 @@ function clipDrawer(s){
       : `<button class="btn ok" id="c-approve" ${busy?'disabled':''}>✓ מאושר</button><button class="btn no" id="c-reject">✗ לא מאושר - לתיקון</button>`}
     <span class="sp" style="flex:1"></span><button class="btn" id="c-next">הבא ←</button></div>${s.sch?schPanel(x, s):''}`:''}
   <div class="fx"><div>
-    ${x.preview_url?`<video id="cv" src="${esc(x.preview_url)}" controls playsinline preload="metadata"></video>`:(bb?.purged?'<div class="hint">התצוגה נמחקה מהאתר (30 יום אחרי סגירת המקבץ). הקובץ האמיתי נשאר במק / OneDrive.</div>':'<div class="hint">התצוגה של הסרטון עוד בהכנה במק. היא תופיע כאן לבד.</div>')}
-    ${ed?`<div class="f"><label>חיתוך (מוחק את הקטע מהסרטון)</label>
+    ${x.preview_url?`<video id="cv" data-k="${esc(x.pid+'|'+x.preview_url)}" ${pvSrc(x)?`src="${esc(pvSrc(x))}"`:''} controls playsinline preload="metadata"></video>`:(bb?.purged?'<div class="hint">התצוגה נמחקה מהאתר (30 יום אחרי סגירת המקבץ). הקובץ האמיתי נשאר במק / OneDrive.</div>':'<div class="hint">התצוגה של הסרטון עוד בהכנה במק. היא תופיע כאן לבד.</div>')}
+    ${site?`<div class="f"><button class="btn pri" id="c-edit" style="width:100%;padding:11px;font-size:15px;font-weight:700" ${busy?'disabled':''}>${busy?'הסרטון בתיקון…':'✎ עריכה בעורך'}</button>
+      <div class="hint" style="margin-top:6px">תיקון קטן עושים בעורך: טקסט של כתובית, הזזה שלה בזמן, גובה הכתוביות ומחיקת קטע.</div></div>`:''}
+    ${ed2?`<div class="f"><label>חיתוך (מוחק את הקטע מהסרטון)</label>
       ${isFile?'<div class="hint">זה סרטון גמור (לא מהעורך). כתבי את החיתוך בהערה וקלוד ירנדר אותו מחדש.</div>':x.cut_ok?`<div class="acts" style="margin:0"><button class="btn" id="cut-a">⟦ התחלה ${s.ca!=null?fmt(s.ca):''}</button><button class="btn" id="cut-b" ${s.ca==null?'disabled':''}>סוף ⟧ ומחיקה</button></div>
       <div class="cuts">${s.cuts.map((r,i)=>`<span>${fmt(r[0])} - ${fmt(r[1])} <a data-uncut="${i}">✕</a></span>`).join('')}</div>`
       :'<div class="hint">בסרטון הזה יש פתיח או סיום שנוספו בייצוא, אז חיתוך מכאן לא אפשרי. כתבי את החיתוך בהערה.</div>'}</div>`:''}
   </div><div>
-    ${isFile?'':`<div class="f"><label>כתוביות ${ed?'(עורכים ישירות. | = מעבר שורה. לחיצה על הזמן קופצת בסרטון)':''}</label>
+    ${isFile?'':`<div class="f"><label>כתוביות ${ed2?'(עורכים ישירות. | = מעבר שורה. לחיצה על הזמן קופצת בסרטון)':''}</label>
     <div class="capl">${(x.caps||[]).map((k,i)=>`<div class="capr" data-ci="${i}"><span class="tm" data-seek="${k.s}">${fmt(k.s)}</span>
-      ${ed?`<textarea class="capt ${s.caps[i]!=null?'ch':''}" data-i="${i}" rows="1">${esc(s.caps[i] ?? k.t)}</textarea>`:`<div style="flex:1;padding:4px">${esc(k.t)}</div>`}</div>`).join('')}</div></div>`}
-    ${ed?`<div class="f"><label>הערה לתיקון (כל מה שלא מתקנים ישירות למעלה: זום, צבע, להוריד משפט, לקצר...) - קלוד מבצע אותה בעורך</label><textarea id="c-note" placeholder="למשל: להוריד את המשפט הראשון, ולהגדיל את הכתוביות">${esc(s.note||'')}</textarea></div>
-    <div class="acts"><button class="btn pri" id="c-send" ${busy?'disabled':''}>${busy?'תיקון קודם עוד רץ…':'שליחת תיקונים'}</button>
+      ${ed2?`<textarea class="capt ${s.caps[i]!=null?'ch':''}" data-i="${i}" rows="1">${esc(s.caps[i] ?? k.t)}</textarea>`:`<div style="flex:1;padding:4px">${esc(k.t)}</div>`}</div>`).join('')}</div></div>`}
+    ${ed?`<div class="f"><label>${site?'בקשה לתיקון גדול (מה שאין לו כפתור בעורך: הסרטון נגמר מוקדם מדי, זום, גרפיקה, סאונד...) - קלוד מבצע אותה במק':'הערה לתיקון (כל מה שלא מתקנים ישירות למעלה: זום, צבע, להוריד משפט, לקצר...) - קלוד מבצע אותה בעורך'}</label><textarea id="c-note" maxlength="1000" placeholder="${site?'למשל: להחזיר בסוף את המשפט שנחתך':'למשל: להוריד את המשפט הראשון, ולהגדיל את הכתוביות'}">${esc(s.note||'')}</textarea></div>
+    <div class="acts"><button class="btn pri" id="c-send" ${busy?'disabled':''}>${busy?'תיקון קודם עוד רץ…':site?'שליחת הבקשה':'שליחת תיקונים'}</button>
       <button class="btn" id="c-post">תזמון / פרסום</button><button class="btn" data-close="1">סגירה</button></div>
     <div class="hint">המק מחיל את התיקונים בעורך, מייצא מחדש ומעלה תצוגה חדשה (5-20 דקות, עם הערה עד כשעה). כשהסרטון חוזר תקבלי התראה בפעמון 🔔. אם הסרטון כבר מתוזמן, צריך לתזמן מחדש את הגרסה המתוקנת.</div>`:''}
   </div></div>`;
@@ -588,6 +605,7 @@ document.addEventListener('click', async e => {
   if (t.id==='cut-b' && v){ capKeep(); const a = S.sel.ca, b = v.currentTime; if (b-a < 0.1) return toast('הסוף צריך להיות אחרי ההתחלה');
     S.sel.cuts.push([+a.toFixed(2), +b.toFixed(2)]); S.sel.ca = null; render(); v.currentTime = a; return; }
   if (t.dataset.uncut!=null){ capKeep(); S.sel.cuts.splice(+t.dataset.uncut,1); return render(); }
+  if (t.id==='c-edit'){ location.href = 'editor.html?pid='+encodeURIComponent(S.sel.id); return; }
   if (t.id==='c-next'){ const n = nextClip(S.sel.id); if(!n) return toast('אין עוד סרטונים שממתינים'); S.sel = {kind:'c', id:n.pid}; return render(); }
   if (t.id==='c-approve' || t.id==='c-unapprove'){ const x = S.clips.find(v=>v.pid===S.sel.id), on = t.id==='c-approve';
     // editor reel, networks connected, not yet scheduled -> approve + schedule panel; otherwise approve only
@@ -608,7 +626,7 @@ document.addEventListener('click', async e => {
     if (!confirm('לאשר ולתזמן את '+x.name+' של '+cl(x.client).name_he+' ל-'+slotLabel(sc.when)+' ב-'+sc.nets.map(n=>NETL[n]||n).join(', ')+'?')) return;
     return doApprove(x, true, {networks: sc.nets, when: sc.when, text: sc.text.trim(), title: (sc.title||'').trim(), force}); }
   if (t.id==='c-reject'){ capKeep(); const s = S.sel;
-    if (!Object.keys(s.caps).length && !s.cuts.length && !(s.note||'').trim()){ const nt = $('#c-note'); nt?.focus(); nt?.scrollIntoView({block:'center'}); return toast('כתבי בהערה מה לתקן (או תקני כתוביות / סמני חיתוך), ואז "שליחת תיקונים"'); }
+    if (!Object.keys(s.caps).length && !s.cuts.length && !(s.note||'').trim()){ const nt = $('#c-note'); nt?.focus(); nt?.scrollIntoView({block:'center'}); return toast($('#c-edit')?'תיקון קטן: "עריכה בעורך". תיקון גדול: כתבי מה לתקן ולחצי "שליחת הבקשה"':'כתבי בהערה מה לתקן (או תקני כתוביות / סמני חיתוך), ואז "שליחת תיקונים"'); }
     $('#c-send')?.click(); return; }
   if (t.id==='c-post'){ const x = S.clips.find(v=>v.pid===S.sel.id); S.view='posts'; S.sel = {kind:'np', client:x.client, pid:x.pid}; return render(); }
   if (t.id==='c-send'){
@@ -662,7 +680,13 @@ function guideView(){
   <h2>פרסומים</h2>
   <p>כל הפוסטים שנמצאים במערכות התזמון. בכל פוסט אפשר לשנות מועד, לערוך טקסט, לפרסם עכשיו או לבטל. <b>+ פוסט חדש</b>: בוחרים לקוח וסרטון מוכן, כותבים טקסט, בוחרים רשתות ושעה.</p>
   <h2>סרטונים - צפייה ותיקונים</h2>
-  <p>כל הסרטונים הערוכים. בלחיצה: צופים, מתקנים כתוביות ישירות בטקסט (| = מעבר שורה), ומסמנים חיתוך: מגיעים לנקודה בסרטון ולוחצים "התחלה", ואז בנקודת הסוף "סוף ומחיקה". מה שאי אפשר לתקן כאן (צבע, זום, שער) כותבים בהערה. "שליחת תיקונים" מייצאת את הסרטון מחדש, והוא חוזר מסומן "חזר אחרי תיקונים".</p>
+  <p>כל הסרטונים הערוכים. בלחיצה על סרטון צופים בו, ואז "מאושר" או תיקון.</p>
+  <ul>
+  <li><b>תיקון קטן - "עריכה בעורך"</b>: אותו עורך שיש במחשב של הסטודיו. מתקנים טקסט של כתובית (| = מעבר שורה), מפצלים או מאחדים שורות, מזיזים כתובית בזמן, משנים את הגובה של כל הכתוביות ומוחקים קטע. "שמירה ושליחה" מייצאת את הסרטון מחדש, והוא חוזר לאישור תוך 5-20 דקות.</li>
+  <li><b>תיקון גדול - בקשה</b>: מה שאין לו כפתור בעורך. למשל הסרטון נגמר מוקדם מדי וצריך להחזיר משפט, זום, גרפיקה, סאונד או סדר אחר. כותבים מה לתקן ובאיזו שנייה, וקלוד מבצע במק (עד כשעה).</li>
+  <li>עד ששולחים, השינויים בעורך הם טיוטה ששמורה רק בדפדפן שלך.</li>
+  <li>סרטון בלי כפתור עריכה (סרטון גמור, או כזה שעוד לא מוכן לעריכה) מתקנים בהערה.</li>
+  </ul>
   <h2>כללי הבית</h2>
   <ul>
   <li>לפחות 3 שעות בין שני פוסטים של אותו לקוח באותו יום (למשל 17:30 ו-20:30).</li>
