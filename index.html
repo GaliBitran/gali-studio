@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="he" dir="rtl">
 <head>
-<meta name="build" content="ef48980">
+<meta name="build" content="9763491">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -552,7 +552,7 @@ function clipDrawer(s){
   ${x.review_note&&['needs_fix','fixing','returned'].includes(RV(x))?`<div class="hint" style="margin-bottom:10px">ההערה ששלחה ${esc((x.review_by||'').split('@')[0])}: ${esc(x.review_note)}</div>`:''}
   ${ed?`<div class="rv">${RV(x)==='approved'
       ? `<span class="tag ok">✓ מאושר${x.review_by?' ע"י '+esc(x.review_by.split('@')[0]):''}</span><button class="btn" id="c-unapprove">ביטול אישור</button>`
-      : `<button class="btn ok" id="c-approve" ${busy?'disabled':''}>✓ מאושר</button><button class="btn no" id="c-reject">✗ לא מאושר - לתיקון</button>`}
+      : `<button class="btn ok" id="c-approve" ${busy?'disabled':''} title="⌘Enter">✓ מאושר</button><button class="btn no" id="c-reject" title="⌘⇧Enter">✗ לא מאושר - לתיקון</button>`}
     <span class="sp" style="flex:1"></span><button class="btn" id="c-next">הבא ←</button></div>${s.sch?schPanel(x, s):''}`:''}
   <div class="fx"><div>
     ${x.preview_url?`<video id="cv" data-k="${esc(x.pid+'|'+x.preview_url)}" ${pvSrc(x)?`src="${esc(pvSrc(x))}"`:''} controls playsinline preload="metadata"></video>`:(bb?.purged?'<div class="hint">התצוגה נמחקה מהאתר (30 יום אחרי סגירת המקבץ). הקובץ האמיתי נשאר במק / OneDrive.</div>':'<div class="hint">התצוגה של הסרטון עוד בהכנה במק. היא תופיע כאן לבד.</div>')}
@@ -789,7 +789,13 @@ document.addEventListener('click', async e => {
     await send('gantt_add', S.sel.client, null, p, 'שורה חדשה'); S.sel = null; return render();
   }
 });
-document.addEventListener('keydown', e => { if (e.key==='Escape' && S.sel){ S.sel=null; render(); } });
+document.addEventListener('keydown', e => {
+  if (e.key==='Escape' && S.sel){ S.sel=null; render(); return; }
+  // 28.12 (EDITOR_LESSONS 1j): Cmd/Ctrl+Enter = approve (and move on), Cmd/Ctrl+Shift+Enter = send to fix
+  if (!S.sel || e.key!=='Enter' || !(e.metaKey || e.ctrlKey)) return;
+  const b = document.getElementById(e.shiftKey ? 'c-reject' : 'c-approve');
+  if (b && !b.disabled){ e.preventDefault(); b.click(); }
+});
 
 // the new-task drawer gets its own save handler (capture phase, before the generic one)
 document.addEventListener('click', async e => {
