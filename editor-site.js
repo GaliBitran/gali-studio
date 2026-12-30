@@ -150,7 +150,7 @@
     <div class="btn-row"><button id="bigGo" class="btn primary">שליחה</button><button class="btn ghost" data-close>ביטול</button></div></div></div>`);
   q("#styleDefaultBtn").textContent = "חזרה לעיצוב המקורי";
   const s = document.createElement("script");
-  s.src = "editor-app.js?v=6df7edc";
+  s.src = "editor-app.js?v=f11f562";
   s.onload = () => {
     q("#backBtn").textContent = "→ חזרה לסרטונים";
     q("#backBtn").onclick = async () => { await saveAll(); location.href = BACK; };
